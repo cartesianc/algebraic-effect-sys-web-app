@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Square, Terminal } from "lucide-react";
 import { Button, IconButton } from "@mui/material";
+import { useNamespaceBase } from "./workspace-api";
 
 type Action = "compile" | "run";
 type Result = {
@@ -20,6 +21,7 @@ const limit = 256 * 1024;
 const actionName = { compile: "编译", run: "执行" };
 
 export function useCommand(onCompiled: (namespace: string) => void) {
+  const base = useNamespaceBase();
   const [result, setResult] = useState<Result | null>(null);
   const [open, setOpen] = useState(false);
   const current = useRef<AbortController | null>(null);
@@ -51,7 +53,7 @@ export function useCommand(onCompiled: (namespace: string) => void) {
     }
     try {
       const response = await fetch(
-        `/api/v1/console/namespaces/${encodeURIComponent(namespace)}/commands/${action}`,
+        `${base}/${encodeURIComponent(namespace)}/commands/${action}`,
         { method: "POST", signal: controller.signal },
       );
       if (!response.ok || !response.body) {

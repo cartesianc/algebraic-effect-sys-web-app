@@ -44,7 +44,13 @@ import {
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
 import { SourcePanel, type Draft, type Drafts } from "./source-panel";
-import { request, useWorkspace } from "./workspace-api";
+import {
+  NamespaceBase,
+  request,
+  useNamespaceBase,
+  useWorkspace,
+} from "./workspace-api";
+import { ProjectPanel, projectsUrl, type Project } from "./project-panel";
 
 const theme = createTheme({
   palette: { primary: { main: "#117a66" } },
@@ -73,6 +79,7 @@ function MissingPrototype({
   onGenerated: () => void;
   disabled: boolean;
 }) {
+  const base = useNamespaceBase();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function generate() {
@@ -80,7 +87,7 @@ function MissingPrototype({
     setBusy(true);
     setError("");
     try {
-      await request(route + "/plan", { method: "POST" });
+      await request(base + route + "/plan", { method: "POST" });
       onGenerated();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -105,6 +112,80 @@ function MissingPrototype({
 }
 
 export default function Home() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [active, setActive] = useState<Project>();
+  const [projectError, setProjectError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Project[]>(projectsUrl, { signal: controller.signal })
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        const linked = new URLSearchParams(location.search).get("project");
+        const wanted = linked ?? localStorage.getItem("agedDonkey.project");
+        const selected =
+          rows.find((p) => p.id === wanted) ?? (linked ? undefined : rows[0]);
+        setProjects(rows);
+        setActive(selected);
+        setProjectError(
+          linked && !selected ? "此链接指向的项目未登记，请选择项目。" : "",
+        );
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setProjectError(String(e.message));
+          setLoaded(true);
+        }
+      });
+    return () => controller.abort();
+  }, [catalogRevision]);
+  function chooseProject(project: Project) {
+    setProjects((rows) => [
+      ...rows.filter((p) => p.id !== project.id),
+      project,
+    ]);
+    setActive(project);
+    setLoaded(true);
+    setProjectError("");
+    localStorage.setItem("agedDonkey.project", project.id);
+    const url = new URL(location.href);
+    url.searchParams.set("project", project.id);
+    history.replaceState(history.state, "", url);
+  }
+  return (
+    <NamespaceBase.Provider
+      value={active ? projectsUrl + "/" + active.id + "/namespaces" : ""}
+    >
+      <Workbench
+        key={active ? active.id + active.executable : "no-project"}
+        projects={projects}
+        activeProject={active}
+        chooseProject={chooseProject}
+        refreshProjects={() => setCatalogRevision((r) => r + 1)}
+        projectError={projectError}
+        projectsLoaded={loaded}
+      />
+    </NamespaceBase.Provider>
+  );
+}
+
+function Workbench({
+  projects,
+  activeProject,
+  chooseProject,
+  refreshProjects,
+  projectError,
+  projectsLoaded,
+}: {
+  projects: Project[];
+  activeProject?: Project;
+  chooseProject: (project: Project) => void;
+  refreshProjects: () => void;
+  projectError: string;
+  projectsLoaded: boolean;
+}) {
   const [tab, setTab] = useState<Tab>("plan");
   const [chosen, setChosen] = useState("");
   const [revision, setRevision] = useState(0);
@@ -118,7 +199,10 @@ export default function Home() {
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState("");
   const [drafts, setDrafts] = useState<Drafts>(new Map());
-  const names = useWorkspace<string[]>("?workflow=true", revision);
+  const names = useWorkspace<string[]>(
+    activeProject ? "?workflow=true" : null,
+    revision,
+  );
   const list = names.value;
   const ns = list?.includes(chosen)
     ? chosen
@@ -193,6 +277,7 @@ export default function Home() {
   const node =
     tree && flatten(tree).find((n) => JSON.stringify(n.path) === selected);
   const problem =
+    projectError ||
     names.error ||
     facade.error ||
     facade.value?.error ||
@@ -282,9 +367,22 @@ export default function Home() {
               </a>
             ))}
           </nav>
-          <div className="side-label projects">
-            命名空间 <em>{list?.length ?? "…"}</em>
-          </div>
+          <ProjectPanel
+            count={list?.length}
+            projects={projects}
+            active={activeProject}
+            onProject={chooseProject}
+            blocked={drafts.size > 0 || !!command.result?.running}
+            onNamespace={(name) => {
+              setChosen(name);
+              setSelected("");
+              setOpenAsset(null);
+              setSourceTarget(undefined);
+              setNotice("已创建命名空间 " + name);
+              location.hash = "facade";
+              setRevision((r) => r + 1);
+            }}
+          />
           <div className="names">
             {list?.map((n) => (
               <button
@@ -315,7 +413,7 @@ export default function Home() {
           <header className="topbar">
             <div className="breadcrumb">
               <FolderCode size={16} />
-              工作区
+              {activeProject?.name ?? "工作区"}
               <ChevronRight size={14} />
               <b>{ns || "选择命名空间"}</b>
               <ChevronRight size={14} />
@@ -436,7 +534,11 @@ export default function Home() {
               )}
               <IconButton
                 aria-label="刷新工作区"
-                onClick={() => setRevision((r) => r + 1)}
+                onClick={() => {
+                  setRevision((r) => r + 1);
+                  if (!drafts.size && !command.result?.running)
+                    refreshProjects();
+                }}
               >
                 <RefreshCw size={16} />
               </IconButton>
@@ -622,7 +724,9 @@ export default function Home() {
             ) : (
               !problem && (
                 <div className="loading">
-                  {!ns && list?.length === 0 ? (
+                  {!activeProject && projectsLoaded ? (
+                    "导入已有项目，或新建项目开始工作。"
+                  ) : !ns && list?.length === 0 ? (
                     "工作树中没有命名空间。"
                   ) : tab === "plan" && plan.value ? (
                     "这份快照没有 gen 剧本。"

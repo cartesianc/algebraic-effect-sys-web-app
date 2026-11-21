@@ -15,6 +15,7 @@ import {
   TextField,
 } from "@mui/material";
 import { declaredHandlers, type Facade, type Snapshot } from "./console-model";
+import { useNamespaceBase } from "./workspace-api";
 
 const roles = {
   Excu: ["handler"],
@@ -67,6 +68,7 @@ export function RegistrationDialog({
   onClose: () => void;
   onCreated: (snapshot: Snapshot, name: string) => void;
 }) {
+  const base = useNamespaceBase();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("Excu");
   const [input, setInput] = useState("Root");
@@ -160,7 +162,7 @@ export function RegistrationDialog({
     setFailure("");
     try {
       const response = await fetch(
-        `/api/v1/console/namespaces/${encodeURIComponent(data.namespace)}/registrations`,
+        `${base}/${encodeURIComponent(data.namespace)}/registrations`,
         {
           method: "POST",
           headers: {

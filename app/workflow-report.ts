@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flatten, type Workflow } from "./console-model";
+import { useNamespaceBase } from "./workspace-api";
 
 const kinds = {
   node: "Node",
@@ -82,6 +83,7 @@ async function read<T>(
 }
 
 export function useWorkflowReport(namespace: string, revision: string) {
+  const base = useNamespaceBase();
   const request = useMemo(
     () => ({ namespace, revision }),
     [namespace, revision],
@@ -95,7 +97,7 @@ export function useWorkflowReport(namespace: string, revision: string) {
   } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const optimizing = useRef(false);
-  const url = `/api/v1/console/namespaces/${encodeURIComponent(namespace)}/workflow`;
+  const url = `${base}/${encodeURIComponent(namespace)}/workflow`;
   useEffect(() => {
     if (!namespace) return;
     const c = new AbortController();

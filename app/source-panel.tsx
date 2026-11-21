@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "@mui/material";
-import { request, useWorkspace } from "./workspace-api";
+import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
 import { type SourceLocation } from "./console-model";
 
 type Definition = {
@@ -47,6 +47,7 @@ export function SourcePanel({
   const [message, setMessage] = useState("");
   const [filter, setFilter] = useState("");
   const code = useRef<HTMLTextAreaElement>(null);
+  const base = useNamespaceBase();
   const route =
     "/" +
     encodeURIComponent(namespace) +
@@ -90,7 +91,7 @@ export function SourcePanel({
     setPending(true);
     setMessage("");
     try {
-      await request(route + "?file=" + encodeURIComponent(doc.file), {
+      await request(base + route + "?file=" + encodeURIComponent(doc.file), {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

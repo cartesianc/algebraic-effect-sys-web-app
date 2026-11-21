@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
-export const base = "/api/v1/console/namespaces";
+export const NamespaceBase = createContext("/api/v1/console/namespaces");
+export const useNamespaceBase = () => useContext(NamespaceBase);
 
 export async function request<T>(
   path: string,
   options?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(base + path, { cache: "no-store", ...options });
+  const response = await fetch(path, { cache: "no-store", ...options });
   if (!response.ok) {
     const message = await response.text();
     let detail;
@@ -28,7 +29,8 @@ export function useWorkspace<T>(
   path: string | null,
   revision: number,
 ): { value?: T; error?: string } {
-  const key = JSON.stringify([path, revision]);
+  const base = useNamespaceBase();
+  const key = JSON.stringify([base, path, revision]);
   const [state, set] = useState<{
     key: string;
     path: string;
@@ -38,7 +40,7 @@ export function useWorkspace<T>(
   useEffect(() => {
     if (!path && path !== "") return;
     const controller = new AbortController();
-    request<T>(path, { signal: controller.signal })
+    request<T>(base + path, { signal: controller.signal })
       .then((value) => {
         if (!controller.signal.aborted) set({ key, path, value });
       })
@@ -47,7 +49,7 @@ export function useWorkspace<T>(
           set({ key, path, error: error.message });
       });
     return () => controller.abort();
-  }, [key, path]);
+  }, [key, path, base]);
   return state &&
     (state.key === key || (path === "?workflow=true" && state.path === path))
     ? state

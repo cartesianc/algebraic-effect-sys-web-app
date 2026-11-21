@@ -23,5 +23,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/v1/console/namespaces/:path*"],
+  matcher: ["/api/v1/console/:path*"],
 };
