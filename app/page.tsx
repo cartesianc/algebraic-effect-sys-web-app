@@ -513,6 +513,7 @@ export default function Home() {
                       {ast.state === "missing"
                         ? "尚未生成"
                         : "AST 已修改，未重新生成"}
+                      {ast.source === "optimized" && "（显示优化预览）"}
                     </span>
                     <Button
                       size="small"
@@ -633,7 +634,7 @@ export default function Home() {
                         ns,
                         active?.analyzedAt,
                         workflow,
-                        workflow && ast.source,
+                        workflow && ast.version,
                       ])}
                       view={view}
                       producer={workflow ? emptyPath : producer}

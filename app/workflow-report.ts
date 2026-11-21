@@ -17,9 +17,31 @@ type ReportNode = {
   effect?: string;
   children: ReportNode[];
 };
-type Report = { workflow: ReportNode; diagnostics: string[] };
-type Generated =
-  { state: "missing" } | { state: "fresh" | "stale"; report: Report };
+type Source = { file: string; md5: string | null };
+type Report = {
+  workflow: ReportNode;
+  diagnostics: string[];
+  sources: Source[];
+};
+// current: LF-normalized MD5 of every handwritten module in the namespace now.
+type Generated = { current?: Record<string, string> } & (
+  | { state: "missing" }
+  | { state: "fresh" | "stale"; report: Report }
+);
+
+// A report still describes the source when every file it read is unchanged
+// (md5 null: the file did not exist then and still does not).
+function matches(report: Report, current?: Record<string, string>) {
+  // A backend without `current` cannot tell; keep the preview as before.
+  if (!current) return true;
+  return report.sources.every(({ file, md5 }) =>
+    md5 === null ? !(file in current) : current[file] === md5,
+  );
+}
+
+// Recheck the cheap GET while the page is visible, so edits, generation and
+// previews are reflected without a manual refresh.
+const pollInterval = 3000;
 
 export function fromReport(root: ReportNode, snapshot?: Workflow): Workflow {
   const selectors = new Map(
@@ -79,14 +101,55 @@ export function useWorkflowReport(namespace: string, revision: string) {
     const c = new AbortController();
     controller.current = c;
     optimizing.current = false;
-    read<Generated>(url, "GET", c.signal)
-      .then((generated) => {
-        if (!c.signal.aborted) setResult({ request, generated });
-      })
-      .catch((error) => {
-        if (!c.signal.aborted) setResult({ request, error: error.message });
-      });
-    return () => c.abort();
+    let polling = false;
+    function check(first: boolean) {
+      if (polling || (!first && document.visibilityState !== "visible"))
+        return;
+      polling = true;
+      read<Generated>(url, "GET", c.signal)
+        .then((generated) => {
+          if (c.signal.aborted) return;
+          setResult((prev) => {
+            const kept = prev?.request === request ? prev : undefined;
+            // Keep the object when nothing changed, so polling does not re-render.
+            if (
+              kept?.generated &&
+              JSON.stringify(kept.generated) === JSON.stringify(generated)
+            )
+              return kept;
+            // An optimize result outlives a poll only while it matches the source.
+            const optimized =
+              kept?.optimized && matches(kept.optimized, generated.current)
+                ? kept.optimized
+                : undefined;
+            return {
+              request,
+              generated,
+              optimized,
+              busy: kept?.busy,
+              error: first ? undefined : kept?.error,
+            };
+          });
+        })
+        .catch((error) => {
+          if (!c.signal.aborted && first)
+            setResult({ request, error: error.message });
+        })
+        .finally(() => {
+          polling = false;
+        });
+    }
+    check(true);
+    const timer = setInterval(() => check(false), pollInterval);
+    const onFocus = () => check(false);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      c.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [request, namespace, url]);
 
   const current = result?.request === request ? result : undefined;
@@ -95,20 +158,26 @@ export function useWorkflowReport(namespace: string, revision: string) {
     if (!current?.generated || !signal || signal.aborted || optimizing.current)
       return;
     optimizing.current = true;
-    setResult({ request, generated: current.generated, busy: true });
+    const update = (change: { optimized?: Report; error?: string }) =>
+      setResult((prev) =>
+        prev?.request === request
+          ? { ...prev, ...change, busy: false }
+          : prev,
+      );
+    setResult((prev) =>
+      prev?.request === request ? { ...prev, busy: true, error: undefined } : prev,
+    );
     try {
       const { report } = await read<{ report: Report }>(
         url + "/optimize",
         "POST",
         signal,
       );
-      if (!signal.aborted)
-        setResult({ request, generated: current.generated, optimized: report });
+      // A source edited while the SDK ran is caught by the next poll.
+      if (!signal.aborted) update({ optimized: report });
     } catch (error) {
       if (!signal.aborted)
-        setResult({
-          request,
-          generated: current.generated,
+        update({
           error: String(error instanceof Error ? error.message : error),
         });
     } finally {
@@ -116,18 +185,25 @@ export function useWorkflowReport(namespace: string, revision: string) {
     }
   }
   const generated = current?.generated;
+  // Once generated output is fresh it supersedes any preview of the same source.
+  const report =
+    generated?.state === "fresh" ? generated.report : current?.optimized;
+  const source = report
+    ? report === current?.optimized
+      ? "optimized"
+      : "generated"
+    : "snapshot";
   return {
     state: generated?.state,
     busy: current?.busy,
     error: current?.error,
     optimize,
-    report:
-      current?.optimized ??
-      (generated?.state === "fresh" ? generated.report : undefined),
-    source: current?.optimized
-      ? "optimized"
-      : generated?.state === "fresh"
-        ? "generated"
-        : "snapshot",
+    report,
+    source,
+    // Changes whenever the displayed report changes, for remounting views.
+    version: JSON.stringify([
+      source,
+      report?.sources.map((s) => s.md5) ?? null,
+    ]),
   };
 }
