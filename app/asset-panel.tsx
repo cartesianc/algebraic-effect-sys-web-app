@@ -86,6 +86,17 @@ export function AssetPanel({
                 <span className="asset-name">
                   <strong>{asset.contract}</strong>
                   <small>{asset.type}</small>
+                  {asset.unrequested && (
+                    <small
+                      className={
+                        asset.reading.length ? "asset-error" : undefined
+                      }
+                    >
+                      {asset.reading.length
+                        ? "未被请求，生成会失败"
+                        : "未被请求"}
+                    </small>
+                  )}
                   {modes && (
                     <span className="access-modes">
                       {[...modes].map((mode) => (
@@ -98,15 +109,27 @@ export function AssetPanel({
               </button>
               {open && (
                 <div className="production">
+                  <dl>
+                    <dt>请求方</dt>
+                    <dd>{asset.requesting.join("、") || "无"}</dd>
+                    <dt>读取方</dt>
+                    <dd>{asset.reading.join("、") || "无"}</dd>
+                  </dl>
                   <h3>生产链</h3>
+                  {asset.requesting.length > 0 && (
+                    <p>每个请求方执行前，各调用一次资产的生产入口。</p>
+                  )}
+                  {asset.continuous && <p>由持续会话交付。</p>}
+                  {asset.deciding && <p>由 alternative 选择入口尝试解析。</p>}
                   <ol aria-label={asset.contract + " 的生产链"}>
-                    {asset.chain.map((effect) => {
-                      const shared = index.consumers.has(effect.name);
+                    {asset.chain.map((effect, i) => {
+                      const shared =
+                        (index.owners.get(effect.name)?.length ?? 0) > 1;
                       const [Icon, color] = styleOf(effect.typing.kind);
                       return (
                         <li
                           key={effect.name}
-                          className={shared ? "shared-step" : ""}
+                          className={`${shared ? "shared-step" : ""} ${asset.chain[i - 1]?.name === effect.input ? "input-step" : ""}`}
                         >
                           <button
                             type="button"
@@ -116,7 +139,7 @@ export function AssetPanel({
                             <span>
                               <small>
                                 {effect.typing.kind}
-                                {shared && " · 共线"}
+                                {shared && " · 共用"}
                               </small>
                               <strong>{effect.name}</strong>
                             </span>

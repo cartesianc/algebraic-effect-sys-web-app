@@ -182,7 +182,35 @@ function WorkflowEdge({
     </Tooltip>
   );
 }
-const edgeTypes = { workflow: WorkflowEdge };
+function DetourEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  style,
+  markerEnd,
+  label,
+  labelStyle,
+  labelBgStyle,
+}: EdgeProps) {
+  // Cross intermediate rows in the gap beside the source column.
+  const gutter = sourceX + (targetX < sourceX ? -1 : 1) * (cardWidth / 2 + 22);
+  return (
+    <BaseEdge
+      id={id}
+      style={style}
+      markerEnd={markerEnd}
+      path={`M ${sourceX} ${sourceY} V ${sourceY + 10} H ${gutter} V ${targetY - 10} H ${targetX} V ${targetY}`}
+      label={label}
+      labelStyle={labelStyle}
+      labelBgStyle={labelBgStyle}
+      labelX={gutter}
+      labelY={(sourceY + targetY) / 2}
+    />
+  );
+}
+const edgeTypes = { workflow: WorkflowEdge, detour: DetourEdge };
 
 export function Graph({
   view,
@@ -228,19 +256,24 @@ export function Graph({
       ports.get(from)?.add("source");
       ports.get(to)?.add("target");
       const active = from === selected || to === selected;
-      const color =
-        shared || production
+      const color = inChain
+        ? "#386f9b"
+        : shared || production
           ? "#08735b"
-          : inChain
-            ? "#386f9b"
-            : active
-              ? "#168c79"
-              : "#85979f";
+          : active
+            ? "#168c79"
+            : "#85979f";
       return {
-        id: JSON.stringify([from, to]),
+        id: JSON.stringify([from, to, link.request]),
         source: from,
         target: to,
         type: relation ? "workflow" : (type ?? "smoothstep"),
+        ...(link.request && {
+          label: "requests",
+          ariaLabel: `${to} requests ${link.request} · ${from}`,
+          labelStyle: { fill: color, fontSize: 11 },
+          labelBgStyle: { fill: "#f8fbfa" },
+        }),
         ...(!selectLinks && {
           selectable: false,
           focusable: false,
@@ -251,7 +284,7 @@ export function Graph({
         style: {
           stroke: color,
           strokeWidth: shared || production || inChain ? 3 : active ? 2.5 : 1.5,
-          strokeDasharray: production ? "6 3" : undefined,
+          strokeDasharray: link.request ? "6 3" : undefined,
           cursor: selectLinks ? "pointer" : undefined,
         },
         markerEnd: { type: MarkerType.ArrowClosed, color },

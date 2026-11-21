@@ -16,7 +16,12 @@ import {
 export type Effect = {
   name: string;
   input: string;
-  typing: { kind: string; asset?: { type: string; contract: string } };
+  typing: {
+    kind: string;
+    stream?: boolean;
+    require?: boolean;
+    asset?: { type: string; contract: string };
+  };
   demands: { access: string; contract: string }[];
 };
 export type Workflow = {

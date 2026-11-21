@@ -48,10 +48,8 @@ button:focus-visible,
   margin: 0 4px 44px;
 }
 .logo {
-  display: grid;
-  place-items: center;
-  background: #8ae0c8;
-  color: #173a33;
+  flex-shrink: 0;
+  background: #f4f1e9 url("/favicon.ico") center / contain no-repeat;
   width: 34px;
   height: 34px;
   border-radius: 10px;
@@ -438,7 +436,7 @@ main {
 .production li + li {
   margin-top: 12px;
 }
-.production li + li::before {
+.production li.input-step::before {
   content: "";
   position: absolute;
   left: 16px;
@@ -450,7 +448,7 @@ main {
   border-color: #81b4a4;
   background: #eff8f4;
 }
-.production li.shared-step + li.shared-step::before {
+.production li.shared-step + li.shared-step.input-step::before {
   border-color: #168669;
 }
 .production button {
@@ -461,6 +459,17 @@ main {
   margin: 8px;
   font-size: 12px;
 }
+.asset-name .asset-error {
+  color: #a33636;
+}
+.production dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.production dd { margin: 0; overflow-wrap: anywhere; }
+.production dt, .production p { color: var(--muted); font-size: 12px; }
 .inspector {
   position: absolute;
   z-index: 4;
@@ -547,20 +556,20 @@ main {
   border-color: #18836e;
   box-shadow: 0 0 0 2px #239f7c30;
 }
-.graph-card.in-chain {
-  border-color: #5185ab;
-  background: #f0f6fb;
-}
 .graph-card.shared {
   border: 2px solid #168669;
   background: #eefaf4;
 }
-.graph-card.producer:not(.shared) {
+.graph-card.producer:not(.shared):not(.in-chain) {
   border-color: #559e85;
   background: #f3faf6;
 }
 .graph-card.dim {
   opacity: 0.32;
+}
+.graph-card.in-chain {
+  border-color: #386f9b;
+  background: #eef5fb;
 }
 .node-line {
   display: flex;

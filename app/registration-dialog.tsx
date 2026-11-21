@@ -15,6 +15,7 @@ import {
   TextField,
 } from "@mui/material";
 import { type Snapshot } from "./console-model";
+import { type ChainIndex } from "./chain-view";
 
 const roles = {
   Excu: ["handler"],
@@ -60,10 +61,12 @@ const choices = (labels: string[]) =>
 
 export function RegistrationDialog({
   data,
+  index,
   onClose,
   onCreated,
 }: {
   data: Snapshot;
+  index: ChainIndex;
   onClose: () => void;
   onCreated: (snapshot: Snapshot, name: string) => void;
 }) {
@@ -82,11 +85,17 @@ export function RegistrationDialog({
   const [failure, setFailure] = useState("");
   const effects = data.registrations.map((r) => r.effect);
   const handlers = [...new Set(data.bindings.map((b) => b.handler))].sort();
-  const assets = effects.flatMap((e) =>
-    e.typing.asset ? [e.typing.asset.contract] : [],
+  const demandOptions = index.assets.flatMap((asset) =>
+    [
+      ...(asset.readable ? ["requires"] : []),
+      asset.continuous ? "streams" : "requests",
+    ].map((a) => a + " " + asset.contract),
   );
-  const demandOptions = assets.flatMap((c) =>
-    ["requires", "requests", "streams"].map((a) => a + " " + c),
+  const missing = index.assets.filter(
+    (a) =>
+      a.unrequested &&
+      demands.includes("requires " + a.contract) &&
+      !demands.includes("requests " + a.contract),
   );
   const targetOptions = [
     ...handlers.map((h) => "RaisedBy " + h),
@@ -294,6 +303,40 @@ export function RegistrationDialog({
               multiple("handles", targetOptions, targets, setTargets)}
             {allowDemands &&
               multiple("Demands", demandOptions, demands, setDemands)}
+            {allowDemands && demands.some((d) => d.startsWith("requests ")) && (
+              <small>
+                requests 将所选资产的生产链作为本 effect 的前驱执行。
+              </small>
+            )}
+            {allowDemands &&
+              missing.map((a) => (
+                <Alert
+                  key={a.contract}
+                  severity="warning"
+                  action={
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        setDemands((current) => [
+                          ...new Set([...current, "requests " + a.contract]),
+                        ])
+                      }
+                    >
+                      添加 requests
+                    </Button>
+                  }
+                >
+                  {a.contract} 还没有被请求，生成会报 Asset never requested。
+                </Alert>
+              ))}
+            {kind === "Context" &&
+              !stream &&
+              index.effects.get(input)?.typing.kind === "Excu" && (
+                <small>
+                  普通 parser 由请求方驱动。alternative
+                  也可以用它判定候选；单独执行 Input 句柄不会发布这份资产。
+                </small>
+              )}
             {failure && <Alert severity="error">{failure}</Alert>}
           </div>
         </DialogContent>

@@ -386,10 +386,8 @@ export default function Home() {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <div className="logo">
-              <Layers3 size={25} />
-            </div>
-            Effect Studio
+            <div className="logo" aria-hidden="true" />
+            aged donkey
           </div>
           <div className="side-label">工作台</div>
           <nav>
@@ -676,9 +674,10 @@ export default function Home() {
                     />
                   )}
                 </div>
-                {adding && active && (
+                {adding && active && index && (
                   <RegistrationDialog
                     data={active}
+                    index={index}
                     onClose={() => setAdding(false)}
                     onCreated={(updated, name) => {
                       setData(updated);
