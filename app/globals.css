@@ -11,6 +11,19 @@
 .view-tabs a[aria-current] { background: #e1f1ec; color: #116553; font-weight: 600; }
 .work-search, .file-list input { max-width: 130px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; }
 .source-panel { display: grid; grid-template-columns: clamp(160px, 21%, 265px) minmax(0, 1fr); min-height: 0; height: 100%; }
+.facade-cards { overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); align-items: start; align-content: start; gap: 12px; padding: 16px; }
+.facade-card { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.facade-card:has([aria-expanded="true"]) { border-color: var(--green); }
+.facade-card-toggle { display: flex; align-items: center; gap: 10px; padding: 13px; width: 100%; border: 0; text-align: left; background: transparent; color: var(--ink); }
+.facade-card-toggle strong, .facade-card-toggle small { display: block; overflow-wrap: anywhere; }
+.facade-card-toggle small, .facade-binding small { font: 11px var(--mono); color: var(--muted); }
+.facade-card-toggle > svg { margin-left: auto; flex-shrink: 0; }
+.facade-card-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.facade-card-meta { border-top: 1px solid var(--line); padding: 8px 13px; color: var(--muted); font: 12px var(--mono); }
+.facade-binding { padding: 9px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.facade-binding details { margin-top: 6px; font-size: 12px; }
+.facade-binding summary { cursor: pointer; color: var(--muted); }
+.facade-binding pre { white-space: pre-wrap; background: #f5f8f7; font: 12px/1.5 var(--mono); padding: 8px; max-height: 220px; overflow: auto; }
 .file-list { overflow: auto; padding: 10px; border-right: 1px solid var(--line); background: #f4f7f6; }
 .file-list h3 { margin: 12px 5px; font-size: 12px; }
 .file-list input { margin-bottom: 7px; }

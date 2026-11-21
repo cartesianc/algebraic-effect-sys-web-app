@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "@mui/material";
 import { request, useWorkspace } from "./workspace-api";
+import { type SourceLocation } from "./console-model";
 
 type Definition = {
   name: string;
@@ -26,6 +27,7 @@ export function SourcePanel({
   generated,
   refresh,
   symbol,
+  target,
   drafts,
   onDraft,
   onSaved,
@@ -34,11 +36,12 @@ export function SourcePanel({
   generated: boolean;
   refresh: number;
   symbol: string;
+  target?: SourceLocation;
   drafts: Drafts;
   onDraft: (key: string, draft?: Draft) => void;
   onSaved: () => void;
 }) {
-  const [file, setFile] = useState("");
+  const [file, setFile] = useState(target?.file ?? "");
   const [line, setLine] = useState<number>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -58,8 +61,15 @@ export function SourcePanel({
   const defs = doc?.definitions ?? [];
   const picked =
     defs.find((d) => d.line === line) ?? defs.find((d) => d.name === symbol);
-  const start = picked?.line,
-    end = picked?.endLine;
+  const requested =
+    !draft &&
+    line === undefined &&
+    target?.file === doc?.file &&
+    target?.revision === doc?.revision
+      ? target
+      : undefined;
+  const start = picked?.line ?? requested?.line,
+    end = picked?.endLine ?? requested?.endLine;
   useEffect(() => {
     const box = code.current;
     if (!box || !start || !end || !doc) return;
@@ -129,7 +139,7 @@ export function SourcePanel({
               : ""}
           </button>
         ))}
-        {generated && (
+        {!!defs.length && (
           <>
             <h3>定义 · {defs.length}</h3>
             <input
@@ -186,6 +196,11 @@ export function SourcePanel({
         {draft && draft.revision !== doc.revision && (
           <Alert severity="warning">
             磁盘版本已变化。草稿仍保留，可复制后重新编辑。
+          </Alert>
+        )}
+        {target?.file === doc.file && target.revision !== doc.revision && (
+          <Alert severity="info">
+            源码已有更新。请从当前定义列表重新定位。
           </Alert>
         )}
         {doc.diagnostics?.map((d, i) => (

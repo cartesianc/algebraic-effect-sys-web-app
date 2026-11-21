@@ -19,7 +19,7 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import { ChevronDown } from "lucide-react";
-import { styleOf, type Effect } from "./console-model";
+import { styleOf } from "./console-model";
 import {
   cardHeight,
   cardWidth,
@@ -237,7 +237,7 @@ export function Graph({
   search,
 }: {
   view: GraphView;
-  producer: Effect[];
+  producer: string[];
   selected: string | null;
   selectLinks: boolean;
   onSelect: (id: string) => void;
@@ -252,7 +252,7 @@ export function Graph({
       overview.current ??= map.getViewport();
       const frame = requestAnimationFrame(() => {
         void map.fitView({
-          nodes: producer.map((e) => ({ id: e.name })),
+          nodes: producer.map((id) => ({ id })),
           padding: 0.22,
           maxZoom: 1.1,
         });

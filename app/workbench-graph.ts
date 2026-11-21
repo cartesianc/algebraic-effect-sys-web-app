@@ -1,4 +1,8 @@
-import { declaredHandlers, type Effect, type Snapshot } from "./console-model";
+import {
+  declaredHandlers,
+  type FacadeGraph,
+  type Snapshot,
+} from "./console-model";
 import {
   assetId,
   type GraphItem,
@@ -42,57 +46,42 @@ function levels(ids: string[], parents: Map<string, string[]>) {
 }
 
 export function facadeGraph(
-  effects: Effect[],
-  producer: Effect[] = [],
+  graph: FacadeGraph,
+  producer: string[] = [],
 ): GraphView {
-  const parents = new Map(
-    effects.map((e) => [e.name, e.input === "None" ? [] : [e.input]]),
-  );
+  const parents = new Map<string, string[]>();
+  for (const edge of graph.edges) {
+    if (edge.access === "input") parents.set(edge.to, [edge.from]);
+  }
   const rows = levels(
-    effects.map((e) => e.name),
+    graph.cards.filter((c) => c.category !== "asset").map((c) => c.id),
     parents,
   );
-  const items = [card("Root", "Node", 0, 0)],
-    links: GraphLink[] = [];
-  const lanes = new Map<number, number>([[0, 1]]);
-  const assets = new Map<string, string>();
-  for (const e of effects) {
-    const row = rows.get(e.name)!,
-      lane = lanes.get(row) ?? 0;
+  const assetRow = 1 + Math.max(0, ...rows.values());
+  const producing = new Set(producer);
+  const lanes = new Map<number, number>();
+  const items = graph.cards.map((c) => {
+    const row = c.category === "asset" ? assetRow : rows.get(c.id)!;
+    const lane = lanes.get(row) ?? 0;
     lanes.set(row, lane + 1);
-    items.push(
-      card(
-        e.name,
-        e.typing.kind,
-        lane * 255,
-        row * 150,
-        declaredHandlers(e).join(" · "),
-      ),
-    );
-    if (e.input !== "None")
-      links.push({ from: e.input, to: e.name, access: "input" });
-    const a = e.typing.asset;
-    if (a) assets.set(a.contract, a.type);
-    for (const d of e.demands)
-      if (!assets.has(d.contract)) assets.set(d.contract, "");
-    for (const { access, contract } of e.demands) {
-      links.push({
-        from: assetId(contract),
-        to: e.name,
-        label: access,
-        access,
-        type: access === "requires" ? "detour" : undefined,
-      });
-    }
-  }
-  const y = (1 + Math.max(0, ...rows.values())) * 150;
-  [...assets].forEach(([name, type], i) =>
-    items.push(card(assetId(name), "Asset", i * 255, y, type)),
-  );
-  const producing = new Set(producer.map((e) => e.name));
-  for (const item of items) item.production = producing.has(item.id);
-  for (const link of links)
-    link.production = producing.has(link.from) && producing.has(link.to);
+    const detail =
+      c.category === "effect"
+        ? c.bindings.map((b) => b.name).join(" · ")
+        : c.category === "asset"
+          ? (c.representation ?? "")
+          : "";
+    return {
+      ...card(c.id, c.kind, lane * 255, row * 150, detail),
+      label: c.label,
+      production: producing.has(c.id),
+    };
+  });
+  const links: GraphLink[] = graph.edges.map((edge) => ({
+    ...edge,
+    label: edge.access === "input" ? undefined : edge.access,
+    type: edge.access === "requires" ? "detour" : undefined,
+    production: producing.has(edge.from) && producing.has(edge.to),
+  }));
   return { items, links };
 }
 

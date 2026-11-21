@@ -26,6 +26,8 @@ export type Effect = {
     close?: string | null;
     detect?: string | null;
     resolve?: string | null;
+    intercept?: string[];
+    handles?: { kind: string; target: string }[];
     asset?: { type: string; contract: string };
   };
   demands: { access: string; contract: string }[];
@@ -90,6 +92,40 @@ export type Facade = {
   files: string[];
   error?: string;
   registrations: { effect: Effect; range?: number[] }[];
+  graph?: FacadeGraph;
+};
+export type SourceLocation = {
+  file: string;
+  line: number;
+  endLine: number;
+  revision: string;
+};
+export type RegistrationCard = {
+  category: "effect";
+  id: string;
+  label: string;
+  kind: string;
+  bindings: { role: string; name: string }[];
+  location?: SourceLocation;
+};
+export type FacadeGraph = {
+  cards: (
+    | RegistrationCard
+    | { category: "root"; id: string; label: string; kind: string }
+    | {
+        category: "asset";
+        id: string;
+        label: string;
+        kind: string;
+        representation: string | null;
+        producerChain: string[];
+      }
+  )[];
+  edges: { from: string; to: string; access: string }[];
+  handlers: Record<
+    string,
+    { effects: string[]; definitions: (SourceLocation & { source: string })[] }
+  >;
 };
 export function declaredHandlers(effect: Effect) {
   const t = effect.typing;

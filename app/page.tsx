@@ -23,17 +23,17 @@ import {
   X,
 } from "lucide-react";
 import { Graph } from "./graph";
-import { AssetPanel, declaredProducer } from "./asset-panel";
+import { DeclarationDetails, FacadeCards } from "./facade-cards";
+import { AssetPanel } from "./asset-panel";
 import { workflowView } from "./chain-view";
 import { facadeGraph, planGraph, scriptSteps } from "./workbench-graph";
 import { CommandOutput, useCommand } from "./command-panel";
 import { RegistrationDialog } from "./registration-dialog";
 import {
-  declaredHandlers,
   flatten,
-  type Effect,
   type Facade,
   type Snapshot,
+  type SourceLocation,
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
 import { SourcePanel, type Draft, type Drafts } from "./source-panel";
@@ -45,15 +45,17 @@ const theme = createTheme({
     fontFamily: "Inter, 'Segoe UI', 'Microsoft YaHei', sans-serif",
   },
 });
-const empty: Effect[] = [];
+const empty: string[] = [];
 const tabs = {
   facade: "声明图",
+  cards: "注册卡片",
   source: "手写源码",
   gened: "生成源码",
   plan: "gen 剧本",
   workflow: "Workflow",
 };
 type Tab = keyof typeof tabs;
+const declarationTab = (tab: Tab) => tab === "facade" || tab === "cards";
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("facade");
@@ -61,6 +63,7 @@ export default function Home() {
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [symbol, setSymbol] = useState("");
+  const [sourceTarget, setSourceTarget] = useState<SourceLocation>();
   const [method, setMethod] = useState("");
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
@@ -74,9 +77,9 @@ export default function Home() {
       ? "LinesDemo"
       : (list?.[0] ?? "");
   const route = "/" + encodeURIComponent(ns);
-  const editing = tab === "facade" || tab === "source";
+  const editing = declarationTab(tab) || tab === "source";
   const facade = useWorkspace<Facade>(
-    ns && tab === "facade" ? route + "/facade" : null,
+    ns && declarationTab(tab) ? route + "/facade" : null,
     revision,
   );
   const plan = useWorkspace<Snapshot>(
@@ -88,22 +91,19 @@ export default function Home() {
     () => ast.report && fromReport(ast.report.workflow),
     [ast.report],
   );
-  const effects = useMemo(
-    () => facade.value?.registrations.map((r) => r.effect) ?? empty,
-    [facade.value],
+  const selectedCard = facade.value?.graph?.cards.find(
+    (c) => c.id === selected,
   );
-  const producer = useMemo(
-    () => declaredProducer(effects, selected),
-    [effects, selected],
-  );
+  const producer =
+    selectedCard?.category === "asset" ? selectedCard.producerChain : empty;
   const view = useMemo(() => {
-    if (tab === "facade" && facade.value && !facade.value.error)
-      return facadeGraph(effects, producer);
+    if (tab === "facade" && facade.value?.graph)
+      return facadeGraph(facade.value.graph, producer);
     if (tab === "plan" && plan.value?.chains)
       return planGraph(plan.value, selected);
     if (tab === "workflow" && tree) return workflowView(tree, selected);
     return null;
-  }, [tab, facade.value, effects, producer, plan.value, selected, tree]);
+  }, [tab, facade.value, producer, plan.value, selected, tree]);
   const command = useCommand(() => setRevision((r) => r + 1));
   const current = view?.items.find((n) => n.id === selected);
   const reg = (facade.value ?? plan.value)?.registrations.find(
@@ -207,6 +207,7 @@ export default function Home() {
                   setChosen(n);
                   setSelected("");
                   setSymbol("");
+                  setSourceTarget(undefined);
                   setAdding(false);
                   setNotice("");
                   setSearch("");
@@ -234,7 +235,9 @@ export default function Home() {
             </div>
             <nav className="view-tabs" aria-label="视图">
               {(Object.keys(tabs) as Tab[])
-                .filter((k) => editing === (k === "facade" || k === "source"))
+                .filter(
+                  (k) => editing === (declarationTab(k) || k === "source"),
+                )
                 .map((k) => (
                   <a
                     href={"#" + k}
@@ -253,13 +256,7 @@ export default function Home() {
                 <span>
                   Handler{" "}
                   <b>
-                    {
-                      new Set(
-                        facade.value.registrations.flatMap(({ effect }) =>
-                          declaredHandlers(effect),
-                        ),
-                      ).size
-                    }
+                    {Object.keys(facade.value.graph?.handlers ?? {}).length}
                   </b>
                 </span>
               </div>
@@ -272,16 +269,18 @@ export default function Home() {
               </div>
             )}
             <div className="bar-tools">
-              {view && (
+              {(view || tab === "cards") && (
                 <input
                   className="work-search"
                   aria-label="查找节点"
-                  placeholder="查找节点"
+                  placeholder={
+                    tab === "cards" ? "搜索注册或 Handler" : "查找节点"
+                  }
                   list="node-names"
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    const n = view.items.find(
+                    const n = view?.items.find(
                       (n) => n.label === e.target.value,
                     );
                     if (n) setSelected(n.id);
@@ -293,7 +292,7 @@ export default function Home() {
                   <option key={n.id} value={n.label} />
                 ))}
               </datalist>
-              {tab === "facade" && (
+              {declarationTab(tab) && (
                 <Button
                   size="small"
                   variant="contained"
@@ -377,10 +376,20 @@ export default function Home() {
                 namespace={ns}
                 generated={tab === "gened"}
                 refresh={revision}
-                symbol={symbol}
+                symbol={tab === "gened" ? symbol : ""}
+                target={tab === "source" ? sourceTarget : undefined}
                 drafts={drafts}
                 onDraft={updateDraft}
                 onSaved={() => setRevision((r) => r + 1)}
+              />
+            ) : tab === "cards" && facade.value?.graph ? (
+              <FacadeCards
+                registrations={facade.value.registrations}
+                graph={facade.value.graph}
+                selected={selected}
+                select={select}
+                search={search}
+                openFile={setSourceTarget}
               />
             ) : view ? (
               <div
@@ -432,41 +441,16 @@ export default function Home() {
                             </>
                           )}
                         </div>
-                        {reg && tab === "facade" && (
-                          <div className="inspect-group">
-                            <h3>注册声明</h3>
-                            <dl>
-                              <dt>Input</dt>
-                              <dd>{reg.input}</dd>
-                              {reg.typing.asset && (
-                                <>
-                                  <dt>产出</dt>
-                                  <dd>
-                                    {reg.typing.asset.contract} ·{" "}
-                                    {reg.typing.asset.type}
-                                  </dd>
-                                </>
-                              )}
-                              <dt>Handler</dt>
-                              <dd>
-                                {declaredHandlers(reg).join(" · ") || "—"}
-                              </dd>
-                              <dt>Demands</dt>
-                              <dd>
-                                {reg.demands.map((d) => (
-                                  <div key={d.access + d.contract}>
-                                    {d.access} {d.contract}
-                                  </div>
-                                ))}
-                              </dd>
-                            </dl>
-                            <Button href="#source">编辑声明源码</Button>
-                            {(reg.typing.kind === "Excu" ||
-                              reg.typing.kind === "Scoped") && (
-                              <Button href="#plan">查看 gen 剧本</Button>
-                            )}
-                          </div>
-                        )}
+                        {reg &&
+                          selectedCard?.category === "effect" &&
+                          facade.value?.graph && (
+                            <DeclarationDetails
+                              card={selectedCard}
+                              effect={reg}
+                              graph={facade.value.graph}
+                              openFile={setSourceTarget}
+                            />
+                          )}
                         {tab === "plan" && plan.value && (
                           <div className="inspect-group">
                             <h3>gen 剧本</h3>
@@ -516,12 +500,11 @@ export default function Home() {
                       </aside>
                     )}
                 </div>
-                {tab === "facade" && (
+                {tab === "facade" && facade.value?.graph && (
                   <AssetPanel
-                    effects={effects}
+                    graph={facade.value.graph}
                     selected={selected}
                     select={select}
-                    producer={producer}
                   />
                 )}
               </div>

@@ -1,0 +1,176 @@
+import { Button } from "@mui/material";
+import { ChevronDown } from "lucide-react";
+import {
+  styleOf,
+  type Facade,
+  type FacadeGraph,
+  type RegistrationCard,
+  type Effect,
+  type SourceLocation,
+} from "./console-model";
+
+type CardActions = { openFile: (target?: SourceLocation) => void };
+
+export function DeclarationDetails({
+  card,
+  effect,
+  graph,
+  openFile,
+}: {
+  card: RegistrationCard;
+  effect: Effect;
+  graph: FacadeGraph;
+} & CardActions) {
+  const t = effect.typing;
+  return (
+    <div className="inspect-group facade-details">
+      <dl>
+        <dt>Input</dt>
+        <dd>{effect.input}</dd>
+        {t.asset && (
+          <>
+            <dt>产出</dt>
+            <dd>
+              {t.asset.contract} · {t.asset.type}
+              {t.stream && " · 持续资产"}
+            </dd>
+          </>
+        )}
+        <dt>Demands</dt>
+        <dd>
+          {effect.demands.length
+            ? effect.demands.map((d, i) => (
+                <div key={i}>
+                  {d.access} {d.contract}
+                </div>
+              ))
+            : "—"}
+        </dd>
+        {t.intercept && (
+          <>
+            <dt>Intercept</dt>
+            <dd>{t.intercept.join(" · ") || "—"}</dd>
+          </>
+        )}
+        {t.handles && (
+          <>
+            <dt>Handles</dt>
+            <dd>
+              {t.handles.map((h) => h.kind + " " + h.target).join(" · ") || "—"}
+            </dd>
+          </>
+        )}
+      </dl>
+      {card.bindings.map((binding) => {
+        const handler = graph.handlers[binding.name];
+        return (
+          <section className="facade-binding" key={binding.role}>
+            <div>
+              <small>{binding.role}</small> <b>{binding.name}</b>
+            </div>
+            {handler.effects.length > 1 && (
+              <small>绑定于 {handler.effects.join("、")}</small>
+            )}
+            {handler.definitions.map((d) => (
+              <details key={d.line} open>
+                <summary>
+                  Handlers.hs · L{d.line}–{d.endLine}
+                </summary>
+                <pre>{d.source}</pre>
+                <Button size="small" href="#source" onClick={() => openFile(d)}>
+                  打开实现
+                </Button>
+              </details>
+            ))}
+            {!handler.definitions.length && (
+              <small>Handlers.hs 中未定位到实现</small>
+            )}
+          </section>
+        );
+      })}
+      <Button
+        size="small"
+        href="#source"
+        onClick={() => openFile(card.location)}
+      >
+        {card.location
+          ? `Effects.hs · L${card.location.line}`
+          : "打开 Effects.hs"}
+      </Button>
+      {(t.kind === "Excu" || t.kind === "Scoped") && (
+        <Button size="small" href="#plan">
+          查看 gen 剧本
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function FacadeCards({
+  registrations,
+  graph,
+  selected,
+  select,
+  search,
+  openFile,
+}: {
+  registrations: Facade["registrations"];
+  graph: FacadeGraph;
+  selected: string;
+  select: (id: string) => void;
+  search: string;
+} & CardActions) {
+  const effects = new Map(
+    registrations.map(({ effect }) => [effect.name, effect]),
+  );
+  const query = search.trim().toLowerCase();
+  const cards = graph.cards
+    .filter((c): c is RegistrationCard => c.category === "effect")
+    .filter((c) =>
+      [c.label, c.kind, ...c.bindings.map((b) => b.name)].some((s) =>
+        s.toLowerCase().includes(query),
+      ),
+    );
+  return (
+    <section className="facade-cards" aria-label="Facade 注册卡片">
+      {cards.map((c) => {
+        const [Icon, color, background] = styleOf(c.kind);
+        const effect = effects.get(c.id)!;
+        const expanded = selected === c.id;
+        return (
+          <article className="facade-card" key={c.id}>
+            <button
+              className="facade-card-toggle"
+              aria-expanded={expanded}
+              onClick={() => select(c.id)}
+            >
+              <span className="type-icon" style={{ color, background }}>
+                <Icon size={18} />
+              </span>
+              <span>
+                <small>{c.kind}</small>
+                <strong>{c.label}</strong>
+              </span>
+              <ChevronDown size={15} />
+            </button>
+            {expanded ? (
+              <DeclarationDetails
+                card={c}
+                effect={effect}
+                graph={graph}
+                openFile={openFile}
+              />
+            ) : (
+              <div className="facade-card-meta">
+                {c.bindings.map((b) => b.name).join(" · ") || "无 Handler"}
+              </div>
+            )}
+          </article>
+        );
+      })}
+      {!cards.length && (
+        <p>{query ? "没有匹配的注册。" : "此命名空间尚无注册。"}</p>
+      )}
+    </section>
+  );
+}
