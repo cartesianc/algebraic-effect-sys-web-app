@@ -1,8 +1,8 @@
 # aged donkey
 
-Console 从 AST 末端和 alternative 选择入口沿 Input 与嵌套的 `requests` 展开注册前驱。实线表示 Input，标为 requests 的虚线从生产资产的 Context 指向请求方。点击末端会高亮完整剧本及其依赖。多个末端共用的注册显示一张卡片，每个请求方执行时仍各自请求。
+Console 从 AST 末端和 alternative 选择入口展开 SDK 导出的绑定。实线表示 Input 前驱或 raw 输入，标为 requests 的虚线连接普通资产的生产入口与请求方。标为「会话」的点线连接持续资产的 Context 与请求方，在这里停止展开。旧快照缺少 `bindings[].before` 时沿注册的 Input 和 requests 展开。点击末端会高亮完整剧本及其依赖。多个末端共用的注册显示一张卡片，每个请求方执行时仍各自请求。
 
-资产面板列出请求方与读取方。展开资产会在主画布定位它声明的生产链，包括嵌套请求与中间的 Pure。`requires` 是读取，持续资产另按会话交付，alternative 的判定资产由选择入口尝试解析。
+资产面板分别列出请求方、读取方和持续资产的订阅方。展开资产会在主画布定位它声明的生产链，包括嵌套请求与中间的 Pure。持续资产的 `requests` 启动或加入会话并固定当前一条，`requires` 读取已有会话，lifelong 末端用 `streams` 订阅。alternative 的判定资产由选择入口尝试解析。
 
 点击注册可查看 Handler 绑定和源码。顶栏「添加注册」通过 SDK 校验后写入当前命名空间的 `Effects.hs`。尚未挂载、也不生产资产的注册可通过顶栏搜索查看。
 

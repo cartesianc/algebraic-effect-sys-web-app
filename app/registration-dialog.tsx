@@ -88,15 +88,18 @@ export function RegistrationDialog({
   const demandOptions = index.assets.flatMap((asset) =>
     [
       ...(asset.readable ? ["requires"] : []),
-      asset.continuous ? "streams" : "requests",
+      "requests",
+      ...(asset.continuous ? ["streams"] : []),
     ].map((a) => a + " " + asset.contract),
   );
   const missing = index.assets.filter(
     (a) =>
       a.unrequested &&
       demands.includes("requires " + a.contract) &&
-      !demands.includes("requests " + a.contract),
+      !demands.includes("requests " + a.contract) &&
+      !(a.continuous && demands.includes("streams " + a.contract)),
   );
+  const requested = index.assets.filter((a) => demands.includes("requests " + a.contract));
   const targetOptions = [
     ...handlers.map((h) => "RaisedBy " + h),
     ...effects
@@ -303,10 +306,15 @@ export function RegistrationDialog({
               multiple("handles", targetOptions, targets, setTargets)}
             {allowDemands &&
               multiple("Demands", demandOptions, demands, setDemands)}
-            {allowDemands && demands.some((d) => d.startsWith("requests ")) && (
-              <small>
-                requests 将所选资产的生产链作为本 effect 的前驱执行。
+            {allowDemands && requested.map((a) => (
+              <small key={a.contract}>
+                {a.continuous
+                  ? `requests 启动或加入 ${a.contract} 的会话，取当前一条供本次调用使用。`
+                  : `requests 将 ${a.contract} 的生产入口作为本 effect 的前驱执行。`}
               </small>
+            ))}
+            {allowDemands && demands.some((d) => d.startsWith("streams ")) && (
+              <small>streams 用于 lifelong 的末端，每条交付驱动一次。</small>
             )}
             {allowDemands &&
               missing.map((a) => (

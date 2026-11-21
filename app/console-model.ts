@@ -31,6 +31,16 @@ export type Workflow = {
   selector?: string;
   children: Workflow[];
 };
+export type EntryStep = {
+  kind: "requests" | "input" | "session";
+  method: string;
+  effect: string | null;
+};
+export type RawStep = {
+  kind: "rawinput" | "rawstream";
+  method: string;
+  effect: string | null;
+};
 export type Snapshot = {
   namespace: string;
   analyzedAt: string;
@@ -40,6 +50,8 @@ export type Snapshot = {
     method: string;
     handler: string;
     source: string | null;
+    before?: EntryStep[];
+    raw?: RawStep | null;
   }[];
   references: { from: string; to: string; caller: string; callee: string }[];
   workflow: Workflow;

@@ -264,13 +264,15 @@ export function Graph({
             ? "#168c79"
             : "#85979f";
       return {
-        id: JSON.stringify([from, to, link.request]),
+        id: JSON.stringify([from, to, link.request, link.session]),
         source: from,
         target: to,
         type: relation ? "workflow" : (type ?? "smoothstep"),
         ...(link.request && {
-          label: "requests",
-          ariaLabel: `${to} requests ${link.request} · ${from}`,
+          label: link.session ? "会话" : "requests",
+          ariaLabel: link.session
+            ? `${to} 请求会话 ${link.request} · ${from}`
+            : `${to} requests ${link.request} · ${from}`,
           labelStyle: { fill: color, fontSize: 11 },
           labelBgStyle: { fill: "#f8fbfa" },
         }),
@@ -284,7 +286,7 @@ export function Graph({
         style: {
           stroke: color,
           strokeWidth: shared || production || inChain ? 3 : active ? 2.5 : 1.5,
-          strokeDasharray: link.request ? "6 3" : undefined,
+          strokeDasharray: link.session ? "2 4" : link.request ? "6 3" : undefined,
           cursor: selectLinks ? "pointer" : undefined,
         },
         markerEnd: { type: MarkerType.ArrowClosed, color },

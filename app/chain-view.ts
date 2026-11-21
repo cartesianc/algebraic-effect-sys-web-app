@@ -27,6 +27,7 @@ export type GraphItem = {
 };
 export type GraphLink = {
   request?: string;
+  session?: boolean;
   from: string;
   to: string;
   brace?:
@@ -50,6 +51,51 @@ export function assetId(contract: string) {
   return "asset:" + contract;
 }
 
+type Predecessor = { effect: Effect; request?: string; session?: boolean };
+
+function predecessorsFromBindings(
+  bindings: Snapshot["bindings"],
+  effects: Map<string, Effect>,
+) {
+  const result = new Map<string, Predecessor[]>();
+  const owners = new Map(bindings.map((b) => [b.method, b.effect]));
+  for (const binding of bindings) {
+    const incoming = result.get(binding.effect) ?? [];
+    const steps = binding.before ?? [];
+    for (const step of binding.raw ? [...steps, binding.raw] : steps) {
+      const name = step.effect ?? owners.get(step.method);
+      const effect = name ? effects.get(name) : undefined;
+      if (!effect || incoming.some((edge) => edge.effect.name === name)) continue;
+      const session = step.kind === "session";
+      const request = session || step.kind === "requests"
+        ? effect.typing.asset?.contract
+        : undefined;
+      incoming.push({ effect, request, session });
+    }
+    result.set(binding.effect, incoming);
+  }
+  return result;
+}
+
+function predecessorsFromRegistrations(
+  effects: Map<string, Effect>,
+  contexts: Map<string, Effect>,
+) {
+  const result = new Map<string, Predecessor[]>();
+  for (const effect of effects.values()) {
+    const incoming: Predecessor[] = [];
+    for (const { access, contract } of effect.demands) {
+      const context = contexts.get(contract);
+      if (access === "requests" && context)
+        incoming.push({ effect: context, request: contract });
+    }
+    const input = effects.get(effect.input);
+    if (input) incoming.push({ effect: input });
+    result.set(effect.name, incoming);
+  }
+  return result;
+}
+
 export function chainIndex(snapshot: Snapshot) {
   const effects = new Map(
     snapshot.registrations.map(({ effect }) => [effect.name, effect]),
@@ -59,27 +105,22 @@ export function chainIndex(snapshot: Snapshot) {
     if (effect.typing.asset) contexts.set(effect.typing.asset.contract, effect);
   }
 
-  // Keep request and Input edges distinct. Reader declarations never launch a producer.
-  const predecessors = new Map<
-    string,
-    { effect: Effect; request?: string }[]
-  >();
-  const requesters = new Map<string, string[]>(),
-    readers = new Map<string, string[]>();
+  const predecessors = snapshot.bindings.some((b) => b.before !== undefined)
+    ? predecessorsFromBindings(snapshot.bindings, effects)
+    : predecessorsFromRegistrations(effects, contexts);
+  const demandUsers = {
+    requests: new Map<string, string[]>(),
+    requires: new Map<string, string[]>(),
+    streams: new Map<string, string[]>(),
+  };
   for (const effect of effects.values()) {
-    const before: { effect: Effect; request?: string }[] = [];
     for (const { access, contract } of effect.demands) {
-      const uses = access === "requests" ? requesters : readers;
+      if (access !== "requests" && access !== "requires" && access !== "streams") continue;
+      const uses = demandUsers[access];
       const names = uses.get(contract) ?? [];
       if (!names.includes(effect.name)) names.push(effect.name);
       uses.set(contract, names);
-      const context = contexts.get(contract);
-      if (access === "requests" && context)
-        before.push({ effect: context, request: contract });
     }
-    const input = effects.get(effect.input);
-    if (input) before.push({ effect: input });
-    predecessors.set(effect.name, before);
   }
   function script(terminal: string) {
     const seen = new Set<string>(),
@@ -87,7 +128,9 @@ export function chainIndex(snapshot: Snapshot) {
     function visit(effect: Effect) {
       if (seen.has(effect.name)) return;
       seen.add(effect.name);
-      for (const p of predecessors.get(effect.name) ?? []) visit(p.effect);
+      for (const p of predecessors.get(effect.name) ?? []) {
+        if (!p.session) visit(p.effect);
+      }
       ordered.push(effect);
     }
     const last = effects.get(terminal);
@@ -131,24 +174,32 @@ export function chainIndex(snapshot: Snapshot) {
       owners.set(e.name, users);
     }
   }
-  const consumers = new Set(owners.keys()),
-    requestedSteps = new Set<string>();
+  const consumers = new Set(owners.keys());
+  const requestedContexts = new Set<string>();
+  for (const name of consumers) {
+    for (const p of predecessors.get(name) ?? []) {
+      if (p.request && !p.session) requestedContexts.add(p.effect.name);
+    }
+  }
+  const requestedSteps = new Set<string>();
   const assets = [...contexts].map(([contract, context]) => {
     const chain = script(context.name);
-    const requesting = requesters.get(contract) ?? [],
-      reading = readers.get(contract) ?? [];
-    if (requesting.some((name) => consumers.has(name))) {
+    const requesting = demandUsers.requests.get(contract) ?? [],
+      reading = demandUsers.requires.get(contract) ?? [],
+      streaming = demandUsers.streams.get(contract) ?? [];
+    const continuous = !!context.typing.stream;
+    if (!continuous && requestedContexts.has(context.name)) {
       for (const e of chain) requestedSteps.add(e.name);
     }
-    const continuous = !!context.typing.stream;
     const unrequested =
-      !continuous && !deciding.has(contract) && !requesting.length;
+      !deciding.has(contract) && !requesting.length && !(continuous && streaming.length);
     return {
       ...context.typing.asset!,
       id: assetId(contract),
       chain,
       requesting,
       reading,
+      streaming,
       continuous,
       readable: context.typing.require === true,
       deciding: deciding.has(contract),
@@ -206,7 +257,18 @@ export function consoleView(
 ): GraphView {
   const producing = new Set(producer.map((e) => e.name));
   const consuming = new Set(selected.map((e) => e.name));
-  const visible = new Set([...index.consumers, ...producing]);
+  const expanded = new Set([...index.consumers, ...producing]);
+  const visible = new Set(expanded);
+  // A session request shows its Context as an endpoint. Only an explicitly
+  // expanded production chain or an independent caller exposes its internals.
+  for (const name of expanded) {
+    for (const p of index.predecessors.get(name) ?? []) {
+      if (p.session) visible.add(p.effect.name);
+    }
+  }
+  function incoming(name: string) {
+    return expanded.has(name) ? index.predecessors.get(name) ?? [] : [];
+  }
   const items: GraphItem[] = [],
     links: GraphLink[] = [];
   // Each Input or request starts in an earlier row. A shared producer occupies one card.
@@ -217,7 +279,7 @@ export function consoleView(
     if (cached !== undefined) return cached;
     rows.set(name, 0);
     let depth = 0;
-    for (const { effect } of index.predecessors.get(name) ?? []) {
+    for (const { effect } of incoming(name)) {
       if (visible.has(effect.name))
         depth = Math.max(depth, row(effect.name) + 1);
     }
@@ -250,7 +312,7 @@ export function consoleView(
       production: producing.has(name),
       inChain: consuming.has(name),
     });
-    for (const p of index.predecessors.get(name) ?? []) {
+    for (const p of incoming(name)) {
       const from = p.effect.name;
       if (!visible.has(from)) continue;
       links.push({
@@ -258,8 +320,9 @@ export function consoleView(
         to: name,
         type: depth - row(from) > 1 ? "detour" : undefined,
         request: p.request,
-        production: producing.has(from) && producing.has(name),
-        inChain: consuming.has(from) && consuming.has(name),
+        session: p.session,
+        production: producing.has(name) && (!!p.session || producing.has(from)),
+        inChain: consuming.has(name) && (!!p.session || consuming.has(from)),
       });
     }
   }

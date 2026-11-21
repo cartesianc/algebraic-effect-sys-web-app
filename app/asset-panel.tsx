@@ -89,12 +89,12 @@ export function AssetPanel({
                   {asset.unrequested && (
                     <small
                       className={
-                        asset.reading.length ? "asset-error" : undefined
+                        asset.reading.length || asset.continuous ? "asset-error" : undefined
                       }
                     >
                       {asset.reading.length
                         ? "未被请求，生成会失败"
-                        : "未被请求"}
+                        : asset.continuous ? "未被请求或订阅" : "未被请求"}
                     </small>
                   )}
                   {modes && (
@@ -114,22 +114,33 @@ export function AssetPanel({
                     <dd>{asset.requesting.join("、") || "无"}</dd>
                     <dt>读取方</dt>
                     <dd>{asset.reading.join("、") || "无"}</dd>
+                    {asset.continuous && (
+                      <>
+                        <dt>订阅方</dt>
+                        <dd>{asset.streaming.join("、") || "无"}</dd>
+                      </>
+                    )}
                   </dl>
                   <h3>生产链</h3>
-                  {asset.requesting.length > 0 && (
+                  {!asset.continuous && asset.requesting.length > 0 && (
                     <p>每个请求方执行前，各调用一次资产的生产入口。</p>
                   )}
-                  {asset.continuous && <p>由持续会话交付。</p>}
+                  {asset.continuous && (
+                    <p>由会话交付。requests 启动或加入会话并取得当前一条，requires 读取已有会话，lifelong 末端通过 streams 订阅。</p>
+                  )}
                   {asset.deciding && <p>由 alternative 选择入口尝试解析。</p>}
                   <ol aria-label={asset.contract + " 的生产链"}>
                     {asset.chain.map((effect, i) => {
                       const shared =
                         (index.owners.get(effect.name)?.length ?? 0) > 1;
                       const [Icon, color] = styleOf(effect.typing.kind);
+                      const inputStep = index.predecessors.get(effect.name)?.some(
+                        (p) => !p.request && p.effect.name === asset.chain[i - 1]?.name,
+                      );
                       return (
                         <li
                           key={effect.name}
-                          className={`${shared ? "shared-step" : ""} ${asset.chain[i - 1]?.name === effect.input ? "input-step" : ""}`}
+                          className={`${shared ? "shared-step" : ""} ${inputStep ? "input-step" : ""}`}
                         >
                           <button
                             type="button"
