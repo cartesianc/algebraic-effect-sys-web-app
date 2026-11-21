@@ -1,5 +1,6 @@
 import { Button } from "@mui/material";
 import { ChevronDown } from "lucide-react";
+import { HandlerCode } from "./handler-code";
 import {
   styleOf,
   type Facade,
@@ -76,7 +77,9 @@ export function DeclarationDetails({
                 <summary>
                   Handlers.hs · L{d.line}–{d.endLine}
                 </summary>
-                <pre>{d.source}</pre>
+                <pre>
+                  <HandlerCode source={d.source} />
+                </pre>
                 <Button size="small" href="#source" onClick={() => openFile(d)}>
                   打开实现
                 </Button>

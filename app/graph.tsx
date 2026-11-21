@@ -26,6 +26,7 @@ import {
   expandedCardHeight,
   scopeBraceDepth,
   scopeTitleHeight,
+  type FacadePort,
   type GraphLink,
   type GraphView,
 } from "./chain-view";
@@ -40,6 +41,7 @@ type CardData = {
   production?: boolean;
   inChain?: boolean;
   ports: string[];
+  facadePorts?: (FacadePort & { type: "source" | "target" })[];
   detail?: string;
 };
 type CardNode = Node<CardData, "effect" | "entry">;
@@ -92,6 +94,16 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
           position={position}
           isConnectable={false}
           style={{ visibility: data.ports.includes(id) ? "visible" : "hidden" }}
+        />
+      ))}
+      {data.facadePorts?.map(({ id, type, side, offset }) => (
+        <Handle
+          key={id}
+          id={id}
+          type={type}
+          position={side === "top" ? Position.Top : Position.Bottom}
+          isConnectable={false}
+          style={{ left: offset }}
         />
       ))}
       <div className="node-line">
@@ -199,7 +211,7 @@ function WorkflowEdge({
     </Tooltip>
   );
 }
-function DetourEdge({
+function FacadeEdge({
   id,
   sourceX,
   sourceY,
@@ -210,24 +222,26 @@ function DetourEdge({
   label,
   labelStyle,
   labelBgStyle,
-}: EdgeProps) {
-  // Cross intermediate rows in the gap beside the source column.
-  const gutter = sourceX + (targetX < sourceX ? -1 : 1) * (cardWidth / 2 + 22);
+  data,
+}: EdgeProps<Edge<GraphLink>>) {
+  if (!data?.route) return null;
+  const { startY, endY, gutter, labelX, labelY } = data.route;
+  const turns = gutter === undefined ? "" : ` H ${gutter} V ${endY}`;
   return (
     <BaseEdge
       id={id}
       style={style}
       markerEnd={markerEnd}
-      path={`M ${sourceX} ${sourceY} V ${sourceY + 10} H ${gutter} V ${targetY - 10} H ${targetX} V ${targetY}`}
+      path={`M ${sourceX} ${sourceY} V ${startY}${turns} H ${targetX} V ${targetY}`}
       label={label}
       labelStyle={labelStyle}
       labelBgStyle={labelBgStyle}
-      labelX={gutter}
-      labelY={(sourceY + targetY) / 2}
+      labelX={labelX}
+      labelY={labelY}
     />
   );
 }
-const edgeTypes = { workflow: WorkflowEdge, detour: DetourEdge };
+const edgeTypes = { workflow: WorkflowEdge, facade: FacadeEdge };
 
 export function Graph({
   view,
@@ -268,15 +282,27 @@ export function Graph({
       view.items.map((item) => [item.id, new Set<string>()]),
     );
     if (view.main) ports.set("main", new Set());
+    const facadePorts = new Map(
+      view.items.map((item) => [
+        item.id,
+        [] as NonNullable<CardData["facadePorts"]>,
+      ]),
+    );
     const columns = new Map(view.items.map((item) => [item.id, item.x]));
     const edges: Edge[] = view.links.map((link) => {
-      const { from, to, shared, production, inChain, type, relation } = link;
+      const { from, to, shared, production, inChain, type, relation, route } =
+        link;
       const reverse =
         link.lateral && (columns.get(from) ?? 0) > (columns.get(to) ?? 0);
       const sourceHandle = reverse ? "source-left" : "right";
       const targetHandle = reverse ? "target-right" : "left";
-      ports.get(from)?.add(link.lateral ? sourceHandle : "source");
-      ports.get(to)?.add(link.lateral ? targetHandle : "target");
+      if (route) {
+        facadePorts.get(from)!.push({ ...route.source, type: "source" });
+        facadePorts.get(to)!.push({ ...route.target, type: "target" });
+      } else {
+        ports.get(from)?.add(link.lateral ? sourceHandle : "source");
+        ports.get(to)?.add(link.lateral ? targetHandle : "target");
+      }
       const active = from === selected || to === selected;
       const color = inChain
         ? "#386f9b"
@@ -286,22 +312,31 @@ export function Graph({
             ? "#168c79"
             : "#85979f";
       return {
-        id: JSON.stringify([
-          from,
-          to,
-          link.request,
-          link.session,
-          link.access,
-          link.label,
-        ]),
+        id:
+          route?.source.id ??
+          JSON.stringify([
+            from,
+            to,
+            link.request,
+            link.session,
+            link.access,
+            link.label,
+          ]),
         source: from,
         target: to,
         ...(link.lateral && { sourceHandle, targetHandle }),
-        type: relation ? "workflow" : (type ?? "smoothstep"),
+        ...(route && {
+          sourceHandle: route.source.id,
+          targetHandle: route.target.id,
+        }),
+        type: route ? "facade" : relation ? "workflow" : (type ?? "smoothstep"),
         ...((link.request || link.label) && {
           label: link.label ?? (link.session ? "会话" : "requests"),
           ariaLabel: `${from} → ${to} · ${link.label ?? link.request}`,
-          labelStyle: { fill: color, fontSize: 11 },
+          labelStyle: {
+            fill: route && !active && !production ? "#4b616c" : color,
+            fontSize: 11,
+          },
           labelBgStyle: { fill: "#f8fbfa" },
         }),
         ...(!selectLinks && {
@@ -309,7 +344,7 @@ export function Graph({
           focusable: false,
           ariaRole: "presentation" as const,
         }),
-        data: relation ? link : undefined,
+        data: relation || route ? link : undefined,
         pathOptions: { borderRadius: 5, offset: 12, stepPosition: 0 },
         style: {
           stroke: color,
@@ -343,6 +378,7 @@ export function Graph({
           ...item,
           active,
           ports: [...ports.get(item.id)!],
+          facadePorts: facadePorts.get(item.id),
           dim:
             item.muted ||
             (!!needle && !item.label.toLowerCase().includes(needle)),

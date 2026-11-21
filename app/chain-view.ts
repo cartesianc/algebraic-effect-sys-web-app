@@ -19,6 +19,11 @@ export type GraphItem = {
   production?: boolean;
   inChain?: boolean;
 };
+export type FacadePort = {
+  id: string;
+  side: "top" | "bottom";
+  offset: number;
+};
 export type GraphLink = {
   label?: string;
   access?: string;
@@ -31,7 +36,16 @@ export type GraphLink = {
   brace?:
     | { top: number; bottom: number }
     | { left: number; right: number; titleTop: number };
-  type?: "straight" | "fork" | "detour";
+  type?: "straight" | "fork";
+  route?: {
+    source: FacadePort;
+    target: FacadePort;
+    startY: number;
+    endY: number;
+    gutter?: number;
+    labelX: number;
+    labelY: number;
+  };
   relation?: Exclude<Workflow["kind"], "Node">;
   shared?: boolean;
   production?: boolean;

@@ -18,6 +18,7 @@ export type Project = {
   root: string;
   executable: string;
   sdkReady: boolean;
+  sdkTemplate: string;
 };
 type Mode = "import" | "create" | "namespace";
 const titles = {
@@ -141,25 +142,85 @@ function ProjectDialog({
   const [root, setRoot] = useState("");
   const [name, setName] = useState("");
   const [namespace, setNamespace] = useState("");
-  const [sdk, setSdk] = useState(active?.root ?? "");
+  const [sdk, setSdk] = useState(active?.sdkTemplate ?? "");
+  const [folder, setFolder] = useState("");
+  const [sourceDir, setSourceDir] = useState(mode === "create" ? "src" : "");
+  const [picking, setPicking] = useState(false);
   const [executable, setExecutable] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  async function browse(
+    initial: string,
+    update: (path: string) => void,
+    kind = "directory",
+  ) {
+    setPicking(true);
+    setError("");
+    try {
+      const result = await request<{ path: string | null }>(
+        "/api/v1/console/browse",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            initial: initial || active?.root || "",
+            kind,
+          }),
+        },
+      );
+      if (result.path) update(result.path);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPicking(false);
+    }
+  }
+  function browseButton(
+    path: string,
+    update: (path: string) => void,
+    kind = "directory",
+  ) {
+    return (
+      <Button
+        disabled={picking || busy}
+        onClick={() => browse(path, update, kind)}
+      >
+        浏览…
+      </Button>
+    );
+  }
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || picking) return;
     setBusy(true);
     setError("");
     try {
       const ns = namespace.trim();
+      if (
+        mode === "create" &&
+        (!folder.trim() ||
+          /[\\/]/.test(folder) ||
+          [".", ".."].includes(folder.trim()))
+      )
+        throw Error("请填写一个文件夹名称。");
       const payload =
         mode === "namespace"
-          ? { namespace: ns }
+          ? {
+              namespace: ns,
+              ...(sourceDir.trim() && { source_dir: sourceDir.trim() }),
+            }
           : {
-              root: root.trim(),
+              root:
+                mode === "create"
+                  ? root.trim().replace(/[\\/]+$/, "") + "/" + folder.trim()
+                  : root.trim(),
               name: name.trim(),
               ...(executable.trim() && { executable: executable.trim() }),
-              ...(mode === "create" && { sdk_root: sdk.trim(), namespace: ns }),
+              ...(mode === "create" && {
+                sdk_root: sdk.trim(),
+                namespace: ns,
+                source_dir: sourceDir.trim(),
+              }),
             };
       const url =
         mode === "namespace"
@@ -181,7 +242,12 @@ function ProjectDialog({
     }
   }
   return (
-    <Dialog open onClose={busy ? undefined : close} fullWidth maxWidth="sm">
+    <Dialog
+      open
+      onClose={busy || picking ? undefined : close}
+      fullWidth
+      maxWidth="sm"
+    >
       <form onSubmit={submit}>
         <DialogTitle>{titles[mode]}</DialogTitle>
         <DialogContent className="project-fields">
@@ -190,15 +256,26 @@ function ProjectDialog({
               <TextField
                 required
                 autoFocus
-                label={mode === "import" ? "已有项目根目录" : "新项目目录"}
+                label={mode === "import" ? "已有项目根目录" : "新项目的父目录"}
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
+                slotProps={{
+                  input: { endAdornment: browseButton(root, setRoot) },
+                }}
                 helperText={
                   mode === "import"
-                    ? "服务所在机器上包含 sdk/ 和 demo/ 的绝对路径"
-                    : "服务所在机器上的新目录，父目录须已存在"
+                    ? "选择包含 sdk/ 的项目，工作台将从 main 的导入定位业务模块。"
+                    : undefined
                 }
               />
+              {mode === "create" && (
+                <TextField
+                  required
+                  label="新项目文件夹名称"
+                  value={folder}
+                  onChange={(e) => setFolder(e.target.value)}
+                />
+              )}
               <TextField
                 label="项目名称（可选）"
                 value={name}
@@ -211,7 +288,23 @@ function ProjectDialog({
               required
               label="SDK 模板根目录"
               value={sdk}
+              slotProps={{ input: { endAdornment: browseButton(sdk, setSdk) } }}
               onChange={(e) => setSdk(e.target.value)}
+            />
+          )}
+          {mode !== "import" && (
+            <TextField
+              label={
+                mode === "create" ? "业务源码目录" : "业务源码目录（可选）"
+              }
+              required={mode === "create"}
+              value={sourceDir}
+              onChange={(e) => setSourceDir(e.target.value)}
+              helperText={
+                mode === "create"
+                  ? "相对于项目根目录，例如 src 或 app/business。"
+                  : "留空时沿用现有入口的源码目录。"
+              }
             />
           )}
           {mode !== "import" && (
@@ -229,6 +322,15 @@ function ProjectDialog({
             <TextField
               label="effect-codegen 路径（可选）"
               value={executable}
+              slotProps={{
+                input: {
+                  endAdornment: browseButton(
+                    executable,
+                    setExecutable,
+                    "executable",
+                  ),
+                },
+              }}
               onChange={(e) => setExecutable(e.target.value)}
               helperText={
                 mode === "import"
@@ -240,10 +342,10 @@ function ProjectDialog({
           {error && <Alert severity="error">{error}</Alert>}
         </DialogContent>
         <DialogActions>
-          <Button disabled={busy} onClick={close}>
+          <Button disabled={busy || picking} onClick={close}>
             取消
           </Button>
-          <Button type="submit" variant="contained" disabled={busy}>
+          <Button type="submit" variant="contained" disabled={busy || picking}>
             {busy ? "处理中…" : titles[mode]}
           </Button>
         </DialogActions>

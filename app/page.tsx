@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { Graph } from "./graph";
+import { HandlerCode } from "./handler-code";
 import { DeclarationDetails, FacadeCards } from "./facade-cards";
 import { AssetPanel, PlanAssetPanel } from "./asset-panel";
 import { workflowView } from "./chain-view";
@@ -63,11 +64,13 @@ const tabs = {
   facade: "手写声明图",
   cards: "注册卡片",
   source: "手写源码",
-  plan: "Effect 图",
+  plan: "生成 Effect 图",
   gened: "生成源码",
   workflow: "Workflow",
 };
 type Tab = keyof typeof tabs;
+const facadeTabs = ["facade", "cards", "source"] as const;
+const reviewTabs = ["plan", "gened", "workflow"] as const;
 const declarationTab = (tab: Tab) => tab === "facade" || tab === "cards";
 
 function MissingPrototype({
@@ -344,13 +347,13 @@ function Workbench({
           <nav>
             {[
               {
-                id: "facade",
+                id: facadeTabs[0],
                 title: "Facade 编译端",
                 Icon: Code2,
                 active: editing,
               },
               {
-                id: "plan",
+                id: reviewTabs[0],
                 title: "Gen 审阅端",
                 Icon: FileCode2,
                 active: !editing,
@@ -420,19 +423,15 @@ function Workbench({
               {editing ? "Facade" : "Gened"}
             </div>
             <nav className="view-tabs" aria-label="视图">
-              {(Object.keys(tabs) as Tab[])
-                .filter(
-                  (k) => editing === (declarationTab(k) || k === "source"),
-                )
-                .map((k) => (
-                  <a
-                    href={"#" + k}
-                    key={k}
-                    aria-current={k === tab ? "page" : undefined}
-                  >
-                    {tabs[k]}
-                  </a>
-                ))}
+              {(editing ? facadeTabs : reviewTabs).map((k) => (
+                <a
+                  href={"#" + k}
+                  key={k}
+                  aria-current={k === tab ? "page" : undefined}
+                >
+                  {tabs[k]}
+                </a>
+              ))}
             </nav>
             {facade.value && (
               <div className="bar-stats">
@@ -690,7 +689,9 @@ function Workbench({
                           {!!entry?.source && (
                             <details>
                               <summary>Handler 实现</summary>
-                              <pre>{entry.source}</pre>
+                              <pre>
+                                <HandlerCode source={entry.source} />
+                              </pre>
                             </details>
                           )}
                         </div>

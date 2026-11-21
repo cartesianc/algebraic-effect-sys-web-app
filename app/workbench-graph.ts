@@ -10,6 +10,7 @@ import {
   type GraphLink,
   type GraphView,
 } from "./chain-view";
+import { routeFacade } from "./facade-routes";
 
 function card(
   id: string,
@@ -72,7 +73,7 @@ export function facadeGraph(
           ? (c.representation ?? "")
           : "";
     return {
-      ...card(c.id, c.kind, lane * 255, row * 150, detail),
+      ...card(c.id, c.kind, lane, row, detail),
       label: c.label,
       production: producing.has(c.id),
     };
@@ -80,10 +81,9 @@ export function facadeGraph(
   const links: GraphLink[] = graph.edges.map((edge) => ({
     ...edge,
     label: edge.access === "input" ? undefined : edge.access,
-    type: edge.access === "requires" ? "detour" : undefined,
     production: producing.has(edge.from) && producing.has(edge.to),
   }));
-  return { items, links };
+  return routeFacade(items, links);
 }
 
 type Branch = ConsumerChain["branches"][number];

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button } from "@mui/material";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
 import { type SourceLocation } from "./console-model";
+import { HandlerCode } from "./handler-code";
 
 type Definition = {
   name: string;
@@ -47,6 +48,7 @@ export function SourcePanel({
   const [message, setMessage] = useState("");
   const [filter, setFilter] = useState("");
   const code = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLPreElement>(null);
   const base = useNamespaceBase();
   const route =
     "/" +
@@ -118,6 +120,7 @@ export function SourcePanel({
           : "没有手写 Haskell 模块。"}
       </Alert>
     );
+  const source = draft?.text ?? doc.source ?? "";
   return (
     <div className="source-panel">
       <aside className="file-list">
@@ -237,20 +240,30 @@ export function SourcePanel({
             )}
           </div>
         )}
-        <textarea
-          ref={code}
-          aria-label={generated ? "生成源码" : "编辑 Facade 源码"}
-          spellCheck={false}
-          readOnly={generated || pending}
-          wrap="off"
-          value={draft?.text ?? doc.source ?? ""}
-          onChange={(e) =>
-            onDraft(key, {
-              text: e.target.value,
-              revision: draft?.revision ?? doc.revision!,
-            })
-          }
-        />
+        <div className="source-editor">
+          <pre aria-hidden="true" ref={mirror}>
+            <HandlerCode source={source} />
+          </pre>
+          <textarea
+            ref={code}
+            aria-label={generated ? "生成源码" : "编辑 Facade 源码"}
+            spellCheck={false}
+            readOnly={generated || pending}
+            wrap="off"
+            value={source}
+            onScroll={(e) => {
+              const { scrollLeft, scrollTop } = e.currentTarget;
+              if (mirror.current)
+                mirror.current.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
+            }}
+            onChange={(e) =>
+              onDraft(key, {
+                text: e.target.value,
+                revision: draft?.revision ?? doc.revision!,
+              })
+            }
+          />
+        </div>
       </div>
     </div>
   );
