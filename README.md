@@ -6,7 +6,11 @@ Console 主画布沿 `input` 展示进入 AST 的消费链，包括 alternative 
 
 点击注册可查看 Handler 绑定和源码。顶栏「添加注册」通过 SDK 校验后写入当前命名空间的 `Effects.hs`。尚未挂载、也不生产资产的注册可通过顶栏搜索查看。
 
-Workflow 顶部的 `main` 卡片标记阅读起点，业务卡片对应 AST 的 Node 挂载。Chain 用向下的直箭头连接相邻步骤。Parallel 从上方横向分叉，后续步骤沿中线向下连接。Alternative 横向展示候选分支。Lifelong 的右箭头与标准双分支 Parallel 的单侧横线等长。花括号内的 `lifelong` 起点卡位于订阅单元上方，例如 LinesDemo 中的 Parallel 分叉从这张卡下方开始。鼠标悬停或用 Tab 聚焦组合连线时，小标签显示组合类型。点击业务卡片可查看挂载位置并跳回注册。
+Workflow 顶部的 `main` 卡片标记阅读起点，业务卡片对应 AST 的 Node 挂载。Chain 用向下的直箭头连接相邻步骤。Parallel 从上方横向分叉，后续步骤沿中线向下连接。Alternative 横向展示候选分支。
+
+Lifelong 的入口方向取决于外层组合。Chain 中的 Lifelong 从主线向右接竖花括号，Parallel 中的 Lifelong 从分支向下接横花括号。`lifelong 作用域` 标在整组内容的上方，直接单元从左到右排列。LinesDemo 中，PrintLine 下方连接 TextCounter，ShowTotal 则位于它们右侧。悬停或用 Tab 聚焦连线可查看组合类型，点击业务卡片可查看挂载位置。
+
+Workflow 优先展示与源码指纹一致的 `Generated/Workflow.json`。报告缺失或过期时，顶栏显示「AST 优化」，点击即可从当前源码预览规范树和诊断。只有 `AST.hs` 的命名空间也能预览。优化只读，编译成功后重新核对生成报告。
 
 顶栏「编译」生成并构建当前命名空间，「执行」在构建成功后运行程序。底部输出面板实时显示生成日志、编译诊断、程序输出和退出码，最多保留最近 256 Ki 个字符。收起面板可继续查看画布，点击「停止」可结束正在运行的任务。
 

@@ -45,7 +45,14 @@ import {
 import { AssetPanel } from "./asset-panel";
 import { CommandOutput, useCommand } from "./command-panel";
 import { RegistrationDialog } from "./registration-dialog";
-import { flatten, styleOf, type Effect, type Snapshot } from "./console-model";
+import {
+  flatten,
+  styleOf,
+  type Effect,
+  type Snapshot,
+  type Workflow,
+} from "./console-model";
+import { fromReport, useWorkflowReport } from "./workflow-report";
 
 const emptyPath: Effect[] = [];
 
@@ -56,11 +63,16 @@ const theme = createTheme({
   },
   shape: { borderRadius: 8 },
 });
-async function get<T>(route: string, signal: AbortSignal): Promise<T> {
+async function get<T>(
+  route: string,
+  signal: AbortSignal,
+  notFound?: T,
+): Promise<T> {
   const r = await fetch("/api/v1/console/namespaces" + route, {
     signal,
     cache: "no-store",
   });
+  if (r.status === 404 && notFound !== undefined) return notFound;
   if (!r.ok) throw Error(`FastAPI 请求失败（${r.status}）`);
   return r.json();
 }
@@ -83,27 +95,31 @@ function Badge({ kind }: { kind: string }) {
 }
 function Inspector({
   data,
+  namespace,
   workflow,
   selected,
   select,
   openEffect,
 }: {
-  data: Snapshot;
-  workflow: boolean;
+  data: Snapshot | null;
+  namespace: string;
+  workflow?: Workflow;
   selected: string;
   select: (id: string) => void;
   openEffect: (id: string) => void;
 }) {
-  const allNodes = flatten(data.workflow);
-  const ast = allNodes.find((n) => JSON.stringify(n.path) === selected);
+  const ast =
+    workflow &&
+    flatten(workflow).find((n) => JSON.stringify(n.path) === selected);
   const effectName = workflow ? ast?.effect : selected;
-  const effect = data.registrations.find(
+  const effect = data?.registrations.find(
     (row) => row.effect.name === effectName,
   )?.effect;
-  const bindings = data.bindings.filter((b) => b.effect === effectName);
-  const related = data.references.filter(
-    (r) => r.from === effectName || r.to === effectName,
-  );
+  const bindings = data?.bindings.filter((b) => b.effect === effectName) ?? [];
+  const related =
+    data?.references.filter(
+      (r) => r.from === effectName || r.to === effectName,
+    ) ?? [];
   if (!effect && !ast) return null;
   return (
     <aside className="inspector">
@@ -121,16 +137,16 @@ function Inspector({
       </div>
       <div className="inspect-head">
         <Badge kind={workflow ? (ast?.kind ?? "Node") : effect!.typing.kind} />
-        <h2>{effect?.name ?? ast?.kind}</h2>
+        <h2>{effect?.name ?? ast?.effect ?? ast?.kind}</h2>
         <span className="mono muted">
-          {data.namespace}.{workflow ? "AST" : "Effects"}
+          {namespace}.{workflow ? "AST" : "Effects"}
         </span>
       </div>
       {workflow && ast && (
         <div className="inspect-group">
           <h3>挂载位置</h3>
           <code>[{ast.path.join(", ")}]</code>
-          {ast.effect && (
+          {effect && ast.effect && (
             <Button
               size="small"
               onClick={() => openEffect(ast.effect!)}
@@ -205,19 +221,27 @@ function Inspector({
   );
 }
 export default function Home() {
-  const command = useCommand();
+  const [builds, setBuilds] = useState<Record<string, number>>({});
+  const command = useCommand((namespace) =>
+    setBuilds((prev) => ({
+      ...prev,
+      [namespace]: (prev[namespace] ?? 0) + 1,
+    })),
+  );
   const [names, setNames] = useState<string[]>([]),
     [ns, setNs] = useState(""),
     [data, setData] = useState<Snapshot | null>(null);
   const [workflow, setWorkflow] = useState(false),
-    [selected, setSelected] = useState<string | null>(null);
+    [selection, setSelection] = useState<string | null>(null);
+  const [selectedTree, setSelectedTree] = useState<Workflow>();
   const [reload, setReload] = useState(0),
     [error, setError] = useState(""),
     [ready, setReady] = useState(false);
   useEffect(() => {
     const c = new AbortController();
-    get<string[]>("", c.signal)
+    get<string[]>(workflow ? "?workflow=true" : "", c.signal)
       .then((list) => {
+        if (c.signal.aborted) return;
         setNames(list);
         setReady(true);
         setNs((n) =>
@@ -232,13 +256,13 @@ export default function Home() {
         if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
-  }, [reload]);
+  }, [reload, workflow]);
   useEffect(() => {
     if (!ns) return;
     const c = new AbortController();
-    get<Snapshot>("/" + encodeURIComponent(ns), c.signal)
+    get<Snapshot | null>("/" + encodeURIComponent(ns), c.signal, null)
       .then((s) => {
-        setData(s);
+        if (!c.signal.aborted) setData(s);
       })
       .catch((e) => {
         if (!c.signal.aborted) setError(e.message);
@@ -246,6 +270,22 @@ export default function Home() {
     return () => c.abort();
   }, [ns, reload]);
   const active = data?.namespace === ns ? data : null;
+  const ast = useWorkflowReport(
+    workflow ? ns : "",
+    JSON.stringify([reload, active?.analyzedAt, builds[ns]]),
+  );
+  const tree = useMemo(
+    () =>
+      ast.report
+        ? fromReport(ast.report.workflow, active?.workflow)
+        : active?.workflow,
+    [ast.report, active?.workflow],
+  );
+  const selected = workflow && selectedTree !== tree ? null : selection;
+  function setSelected(id: string | null) {
+    setSelection(id);
+    setSelectedTree(workflow ? tree : undefined);
+  }
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
@@ -259,11 +299,9 @@ export default function Home() {
   const producer =
     index?.assets.find((a) => a.id === expandedAsset)?.chain ?? emptyPath;
   const view = useMemo(() => {
-    if (!active || !index) return null;
-    return workflow
-      ? workflowView(active.workflow, selected)
-      : consoleView(index, path, producer);
-  }, [active, index, workflow, selected, path, producer]);
+    if (workflow) return tree ? workflowView(tree, selected) : null;
+    return index ? consoleView(index, path, producer) : null;
+  }, [index, workflow, tree, selected, path, producer]);
   const selectItem = (id: string) => {
     if (workflow) {
       setSelected(id && id !== selected ? id : null);
@@ -275,7 +313,7 @@ export default function Home() {
       return;
     setChainPick(next && index?.consumers.has(next) ? next : null);
   };
-  const allNodes = active && workflow ? flatten(active.workflow) : [];
+  const allNodes = tree && workflow ? flatten(tree) : [];
   const entries = workflow
     ? (view?.items ?? []).map((n) => ({
         id: n.id,
@@ -291,14 +329,16 @@ export default function Home() {
           label: effect.name,
         })),
       ];
-  const stats = active
-    ? workflow
+  const stats = workflow
+    ? tree
       ? ([
           [GitFork, "AST 节点", allNodes.length],
           [GitBranch, "组合", allNodes.filter((n) => !n.effect).length],
           [CircleDot, "挂载", allNodes.filter((n) => n.effect).length],
         ] as const)
-      : ([
+      : []
+    : active
+      ? ([
           [Boxes, "注册", active.registrations.length],
           [GitBranch, "消费链", index!.chains.size],
           [Layers3, "资产", index!.assets.length],
@@ -308,19 +348,24 @@ export default function Home() {
             new Set(active.bindings.map((b) => b.handler)).size,
           ],
         ] as const)
-    : [];
-  const showPanel = useCallback((next: boolean, effect: string | null = null) => {
-    setSearch("");
-    setChainPick(effect);
-    setExpandedAsset(null);
-    setWorkflow(next);
-    setSelected(effect);
-    setAdding(false);
-  }, []);
+      : [];
+  const showPanel = useCallback(
+    (next: boolean, effect: string | null = null) => {
+      setSearch("");
+      setChainPick(effect);
+      setExpandedAsset(null);
+      setWorkflow(next);
+      setSelection(effect);
+      setSelectedTree(undefined);
+      setAdding(false);
+    },
+    [],
+  );
   useEffect(() => {
     function readPanel() {
       const hash = window.location.hash;
-      if (!hash) window.history.replaceState(window.history.state, "", "#console");
+      if (!hash)
+        window.history.replaceState(window.history.state, "", "#console");
       showPanel(hash === "#workflow");
     }
     readPanel();
@@ -415,7 +460,7 @@ export default function Home() {
               ))}
             </div>
             <div className="bar-tools">
-              {active && (
+              {view && (
                 <Autocomplete
                   options={entries}
                   size="small"
@@ -461,6 +506,35 @@ export default function Home() {
                   添加注册
                 </Button>
               )}
+              {workflow &&
+                (ast.state === "missing" || ast.state === "stale") && (
+                  <>
+                    <span className="ast-state" role="status">
+                      {ast.state === "missing"
+                        ? "尚未生成"
+                        : "AST 已修改，未重新生成"}
+                    </span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={
+                        ast.busy ||
+                        (command.result?.running &&
+                          command.result.namespace === ns)
+                      }
+                      onClick={ast.optimize}
+                      startIcon={
+                        ast.busy ? (
+                          <CircularProgress size={14} />
+                        ) : (
+                          <GitBranch size={15} />
+                        )
+                      }
+                    >
+                      {ast.busy ? "优化中…" : "AST 优化"}
+                    </Button>
+                  </>
+                )}
               {active && (
                 <>
                   <Button
@@ -521,6 +595,20 @@ export default function Home() {
             className="canvas"
             aria-label={workflow ? "Workflow AST" : "Effect graph"}
           >
+            {workflow && ast.error && (
+              <Alert severity="error" className="ast-diagnostics">
+                {ast.error}
+              </Alert>
+            )}
+            {workflow && !!ast.report?.diagnostics.length && (
+              <Alert severity="warning" className="ast-diagnostics">
+                <ul>
+                  {ast.report.diagnostics.map((message, i) => (
+                    <li key={i}>{message}</li>
+                  ))}
+                </ul>
+              </Alert>
+            )}
             {error ? (
               <Alert
                 severity="error"
@@ -528,7 +616,7 @@ export default function Home() {
               >
                 {error}
               </Alert>
-            ) : active && view && index ? (
+            ) : view ? (
               <>
                 <div
                   className={
@@ -542,9 +630,10 @@ export default function Home() {
                   >
                     <Graph
                       key={JSON.stringify([
-                        active.namespace,
-                        active.analyzedAt,
+                        ns,
+                        active?.analyzedAt,
                         workflow,
+                        workflow && ast.source,
                       ])}
                       view={view}
                       producer={workflow ? emptyPath : producer}
@@ -556,7 +645,8 @@ export default function Home() {
                     {selected && (
                       <Inspector
                         data={active}
-                        workflow={workflow}
+                        namespace={ns}
+                        workflow={workflow ? tree : undefined}
                         selected={selected}
                         select={setSelected}
                         openEffect={(id) => {
@@ -566,7 +656,7 @@ export default function Home() {
                       />
                     )}
                   </div>
-                  {!workflow && (
+                  {!workflow && index && (
                     <AssetPanel
                       index={index}
                       selection={path.at(-1)?.name ?? null}
@@ -585,7 +675,7 @@ export default function Home() {
                     />
                   )}
                 </div>
-                {adding && (
+                {adding && active && (
                   <RegistrationDialog
                     data={active}
                     onClose={() => setAdding(false)}
@@ -600,9 +690,19 @@ export default function Home() {
                   />
                 )}
               </>
+            ) : workflow && ns && (ast.state || ast.error) ? (
+              !ast.error && (
+                <div className="loading">
+                  {ast.busy
+                    ? "正在分析 AST…"
+                    : "点击「AST 优化」预览当前工作流。"}
+                </div>
+              )
             ) : ready && !names.length ? (
               <Alert severity="info">
-                尚无分析快照。使用后端 snapshot 命令发布命名空间后刷新。
+                {workflow
+                  ? "当前工作树没有包含 AST.hs 的命名空间。"
+                  : "尚无分析快照。使用后端 snapshot 命令发布命名空间后刷新。"}
               </Alert>
             ) : (
               <div className="loading">

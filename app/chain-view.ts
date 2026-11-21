@@ -8,7 +8,8 @@ import {
 export const cardWidth = 180;
 export const cardHeight = 60;
 export const expandedCardHeight = 85;
-export const scopeBraceWidth = 13;
+export const scopeBraceDepth = 11;
+export const scopeTitleHeight = 18;
 const rowGap = 108;
 const columnGap = 255;
 
@@ -27,7 +28,9 @@ export type GraphItem = {
 export type GraphLink = {
   from: string;
   to: string;
-  scopeTop?: number;
+  brace?:
+    | { top: number; bottom: number }
+    | { left: number; right: number; titleTop: number };
   type?: "straight" | "fork";
   relation?: Exclude<Workflow["kind"], "Node">;
   shared?: boolean;
@@ -37,7 +40,8 @@ export type GraphLink = {
 export type GraphView = {
   items: GraphItem[];
   links: GraphLink[];
-  entries?: { id: string; label: "main" | "lifelong"; x: number; y: number }[];
+  main?: { x: number; y: number };
+  scopeLabels?: { id: string; x: number; y: number }[];
   junctions?: { id: string; x: number; y: number }[];
 };
 
@@ -200,15 +204,18 @@ export function workflowView(
   const items: GraphItem[] = [],
     links: GraphLink[] = [];
   const junctions: NonNullable<GraphView["junctions"]> = [];
-  const entries: NonNullable<GraphView["entries"]> = [];
+  const scopeLabels: NonNullable<GraphView["scopeLabels"]> = [];
   const gap = 40;
   const scopePadding = 16;
+  const scopeBraceTopInset = 13; // 4px below the centre of the 18px title line.
   // Horizontal run from the centre of a two-card Parallel fork to one child.
-  const scopeRight = (cardWidth + gap) / 2 + scopeBraceWidth;
+  const scopeRight = (cardWidth + gap) / 2;
+  const scopeDown = gap + scopePadding;
   // Each subtree has a vertical axis through its entry and exit. Coordinates
   // are relative to its entry.
   type Layout = {
     branch: Workflow;
+    scopeBelow: boolean;
     children: Layout[];
     x: number;
     y: number;
@@ -217,9 +224,11 @@ export function workflowView(
     top: number;
     bottom: number;
   };
-  function measure(branch: Workflow): Layout | null {
+  function measure(branch: Workflow, parent?: Workflow["kind"]): Layout | null {
+    const scope = branch.kind === "Lifelong";
     const box: Layout = {
       branch,
+      scopeBelow: scope && parent === "Parallel",
       children: [],
       x: 0,
       y: 0,
@@ -238,7 +247,7 @@ export function workflowView(
       };
     }
     for (const child of branch.children) {
-      const layout = measure(child);
+      const layout = measure(child, branch.kind);
       if (!layout) continue;
       if (branch.kind === "Chain" && child.kind === "Chain") {
         // A nested sequence continues on the same wire. Keep the leaves' original paths.
@@ -251,13 +260,12 @@ export function workflowView(
     if (!children.length) return null;
     const across = branch.kind === "Parallel" || branch.kind === "Alternative";
     let cursor = 0,
-      minLeft = 0,
       minTop = 0;
     for (const child of children) {
-      minLeft = Math.min(minLeft, child.left);
       minTop = Math.min(minTop, child.top);
-      if (across) {
+      if (across || scope) {
         child.x = cursor - child.left;
+        if (scope) child.y = -child.top;
         cursor = child.x + child.right + gap;
       } else {
         child.y = cursor - child.top;
@@ -269,8 +277,11 @@ export function workflowView(
     if (across) {
       dx = -(children[0].x + children[children.length - 1].x) / 2;
       dy = gap - minTop;
-    } else if (branch.kind === "Lifelong") {
-      dx = scopeRight + scopePadding - Math.min(minLeft, -cardWidth / 2);
+    } else if (scope) {
+      dx = box.scopeBelow
+        ? -(cursor - gap) / 2
+        : scopeRight + scopeBraceDepth + scopePadding;
+      dy = box.scopeBelow ? scopeDown + scopeBraceDepth + scopePadding : 0;
     } else if (children.length === 1) {
       // Even a unary Chain has a short, identifiable incoming segment.
       dy = gap;
@@ -283,9 +294,8 @@ export function workflowView(
       box.top = Math.min(box.top, child.y + child.top);
       box.bottom = Math.max(box.bottom, child.y + child.bottom);
     }
-    if (branch.kind === "Lifelong") {
-      box.top -= scopePadding + cardHeight + gap;
-      box.right = Math.max(box.right, dx + cardWidth / 2);
+    if (scope) {
+      if (!box.scopeBelow) box.top -= scopeBraceTopInset + scopePadding;
       box.bottom += scopePadding;
     }
     return box;
@@ -342,23 +352,35 @@ export function workflowView(
       } else if (across) {
         links.push({ from: id, to: ends.entry, relation, type: "fork" });
         if (children.length === 1) exit = ends.exit;
-      } else if (children.length === 1) {
-        links.push({ from: "entry:" + id, to: ends.entry, type: "straight" });
       }
     }
     if (relation === "Lifelong") {
       const scope = "scope:" + id;
-      const top = y + layout.top;
-      entries.push({
-        id: "entry:" + id,
-        label: "lifelong",
-        x: x + children[0].x,
-        y: top + scopePadding + cardHeight,
-      });
       bottom += scopePadding;
-      junctionY = (top + bottom) / 2;
-      junctions.push({ id: scope, x: x + scopeRight, y: bottom });
-      links.push({ from: id, to: scope, relation, scopeTop: top });
+      if (layout.scopeBelow) {
+        const tipY = y + scopeDown;
+        const titleTop = tipY - scopePadding - scopeTitleHeight;
+        scopeLabels.push({ id, x, y: titleTop });
+        junctions.push({ id: scope, x, y: tipY });
+        links.push({
+          from: id,
+          to: scope,
+          relation,
+          brace: {
+            left: x + layout.left,
+            right: x + layout.right,
+            titleTop,
+          },
+        });
+      } else {
+        const titleTop = y + layout.top;
+        const top = titleTop + scopeBraceTopInset;
+        const left = scopeRight + scopeBraceDepth + scopePadding;
+        scopeLabels.push({ id, x: x + (left + layout.right) / 2, y: titleTop });
+        junctionY = (top + bottom) / 2;
+        junctions.push({ id: scope, x: x + scopeRight, y: junctionY });
+        links.push({ from: id, to: scope, relation, brace: { top, bottom } });
+      }
     }
     if (relation !== "Chain" || children.length === 1)
       junctions.push({ id, x, y: junctionY });
@@ -367,12 +389,7 @@ export function workflowView(
     return { entry, exit: continuation ?? exit, bottom };
   }
   const layout = measure(root);
-  entries.unshift({
-    id: "main",
-    label: "main",
-    x: 0,
-    y: (layout?.top ?? 0) - gap,
-  });
+  const main = { x: 0, y: (layout?.top ?? 0) - gap };
   if (layout) {
     const { entry } = place(layout, 0, 0, false);
     links.unshift({
@@ -381,5 +398,5 @@ export function workflowView(
       type: "straight",
     });
   }
-  return { items, links, junctions, entries };
+  return { items, links, junctions, main, scopeLabels };
 }

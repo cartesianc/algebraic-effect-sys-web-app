@@ -255,6 +255,8 @@ main {
   background: #bc5055;
 }
 .canvas {
+  display: flex;
+  flex-direction: column;
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -264,9 +266,24 @@ main {
 .console-workspace,
 .workflow-workspace {
   display: grid;
+  flex: 1;
   height: 100%;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
+}
+.ast-state {
+  color: #865c1a;
+  font-size: 12px;
+}
+.ast-diagnostics {
+  flex: 0 1 auto;
+  max-height: 25vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.ast-diagnostics ul {
+  margin: 0;
+  padding-inline-start: 18px;
 }
 .console-workspace {
   grid-template-columns: minmax(0, 1fr) clamp(235px, 24%, 340px);
@@ -488,6 +505,16 @@ main {
 }
 .react-flow__node-entry .graph-card {
   cursor: default;
+}
+.workflow-scope-label {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--muted);
 }
 .react-flow__node-junction .react-flow__handle {
   inset: 50% auto auto 50%;

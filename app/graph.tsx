@@ -10,6 +10,7 @@ import {
   Handle,
   MarkerType,
   Position,
+  ViewportPortal,
   type Node,
   type NodeProps,
   type Edge,
@@ -23,7 +24,8 @@ import {
   cardHeight,
   cardWidth,
   expandedCardHeight,
-  scopeBraceWidth,
+  scopeBraceDepth,
+  scopeTitleHeight,
   type GraphLink,
   type GraphView,
 } from "./chain-view";
@@ -100,14 +102,24 @@ function Junction() {
   );
 }
 const nodeTypes = { effect: GraphCard, entry: GraphCard, junction: Junction };
-function scopeBrace(right: number, top: number, bottom: number) {
-  const midY = (top + bottom) / 2;
-  const r = scopeBraceWidth / 2;
+function scopeBrace(
+  x: number,
+  y: number,
+  brace: NonNullable<GraphLink["brace"]>,
+) {
+  const vertical = "top" in brace;
+  const [start, end] = vertical
+    ? [brace.top, brace.bottom]
+    : [brace.left, brace.right];
+  const mid = (start + end) / 2;
+  const r = scopeBraceDepth / 2;
+  const point = (along: number, depth: number) =>
+    vertical ? `${x + depth} ${along}` : `${along} ${y + depth}`;
   return [
-    `M ${right} ${top} q ${-r} 0 ${-r} ${r}`,
-    `V ${midY - r} q 0 ${r} ${-r} ${r}`,
-    `q ${r} 0 ${r} ${r} V ${bottom - r}`,
-    `q 0 ${r} ${r} ${r}`,
+    `M ${point(start, 2 * r)} Q ${point(start, r)} ${point(start + r, r)}`,
+    `L ${point(mid - r, r)} Q ${point(mid, r)} ${point(mid, 0)}`,
+    `Q ${point(mid, r)} ${point(mid + r, r)} L ${point(end - r, r)}`,
+    `Q ${point(end, r)} ${point(end, 2 * r)}`,
   ].join(" ");
 }
 function WorkflowEdge({
@@ -125,8 +137,10 @@ function WorkflowEdge({
   const start = `M ${sourceX} ${sourceY}`;
   let path = `${start} L ${targetX} ${targetY}`;
   if (data.type === "fork") path = `${start} H ${targetX} V ${targetY}`;
-  if (data.scopeTop !== undefined)
-    path = `${start} H ${targetX - scopeBraceWidth}`;
+  const brace = data.brace;
+  const titleTop = brace && "titleTop" in brace ? brace.titleTop : undefined;
+  if (titleTop !== undefined)
+    path = `M ${sourceX} ${titleTop + scopeTitleHeight + 4} V ${targetY}`;
   return (
     <Tooltip
       title={data.relation}
@@ -142,6 +156,13 @@ function WorkflowEdge({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
       >
+        {titleTop !== undefined && (
+          <BaseEdge
+            path={`${start} V ${titleTop - 4}`}
+            style={style}
+            interactionWidth={18}
+          />
+        )}
         <BaseEdge
           id={id}
           path={path}
@@ -149,10 +170,10 @@ function WorkflowEdge({
           markerEnd={markerEnd}
           interactionWidth={18}
         />
-        {data.scopeTop !== undefined && (
+        {brace && (
           <BaseEdge
             id={id + "-brace"}
-            path={scopeBrace(targetX, data.scopeTop, targetY)}
+            path={scopeBrace(targetX, targetY, brace)}
             style={style}
             interactionWidth={18}
           />
@@ -201,7 +222,7 @@ export function Graph({
     const ports = new Map(
       view.items.map((item) => [item.id, new Set<string>()]),
     );
-    for (const entry of view.entries ?? []) ports.set(entry.id, new Set());
+    if (view.main) ports.set("main", new Set());
     const edges: Edge[] = view.links.map((link) => {
       const { from, to, shared, production, inChain, type, relation } = link;
       ports.get(from)?.add("source");
@@ -254,22 +275,21 @@ export function Graph({
         },
       };
     });
-    for (const entry of view.entries ?? []) {
-      const caption = entry.label === "main" ? "程序入口" : "作用域入口";
+    if (view.main) {
       nodes.push({
-        id: entry.id,
+        id: "main",
         type: "entry",
         data: {
-          label: entry.label,
+          label: "main",
           kind: "Node",
-          caption,
-          ports: [...ports.get(entry.id)!],
+          caption: "程序入口",
+          ports: [...ports.get("main")!],
         },
-        position: { x: entry.x, y: entry.y },
+        position: view.main,
         origin: [0.5, 1],
         width: cardWidth,
         height: cardHeight,
-        ariaLabel: entry.label + " · " + caption,
+        ariaLabel: "main · 程序入口",
         selectable: false,
         focusable: false,
       });
@@ -315,6 +335,17 @@ export function Graph({
       onPaneClick={() => onSelect("")}
     >
       <Background color="#cbd3d9" gap={17} size={1} />
+      <ViewportPortal>
+        {view.scopeLabels?.map(({ id, x, y }) => (
+          <span
+            key={id}
+            className="workflow-scope-label"
+            style={{ left: x, top: y }}
+          >
+            lifelong 作用域
+          </span>
+        ))}
+      </ViewportPortal>
       <Controls showInteractive={false} />
     </ReactFlow>
   );

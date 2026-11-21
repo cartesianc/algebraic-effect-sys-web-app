@@ -14,11 +14,12 @@ type Result = {
 };
 type CommandEvent =
   | { type: "stage" | "output" | "error"; text: string }
+  | { type: "compiled" }
   | { type: "exit"; code: number };
 const limit = 256 * 1024;
 const actionName = { compile: "编译", run: "执行" };
 
-export function useCommand() {
+export function useCommand(onCompiled: (namespace: string) => void) {
   const [result, setResult] = useState<Result | null>(null);
   const [open, setOpen] = useState(false);
   const current = useRef<AbortController | null>(null);
@@ -74,6 +75,7 @@ export function useCommand() {
         for (const line of lines) {
           if (!line.trim()) continue;
           const event: CommandEvent = JSON.parse(line);
+          if (event.type === "compiled") onCompiled(namespace);
           if (event.type === "stage")
             update(`\n[ ${event.text} ]\n`, event.text + "中");
           if (event.type === "output") update(event.text);
