@@ -51,6 +51,8 @@ export type RawStep = {
   effect: string | null;
 };
 export type Snapshot = {
+  source?: "prototype";
+  assetSources?: Record<string, { anchor: string | null; steps: string[] }>;
   chains?: ConsumerChain[];
   namespace: string;
   analyzedAt: string;
@@ -58,8 +60,10 @@ export type Snapshot = {
   bindings: {
     effect: string;
     method: string;
-    handler: string;
+    handler: string | null;
     source: string | null;
+    shape?: string;
+    reachable?: string[] | null;
     before?: EntryStep[];
     raw?: RawStep | null;
   }[];

@@ -89,6 +89,7 @@ export function facadeGraph(
 type Branch = ConsumerChain["branches"][number];
 export type PlanAsset = {
   name: string;
+  production?: { anchor: string | null; steps: string[] };
   representation?: string;
   continuous: boolean;
   uses: { reader: string; access: string; owner: string }[];
@@ -115,6 +116,7 @@ export function planAssets(data: Snapshot): PlanAsset[] {
     const provider = providers.get(name);
     const asset = assets.get(name) ?? {
       name,
+      production: data.assetSources?.[name],
       representation: provider?.asset?.type,
       continuous: provider?.stream === true,
       uses: [],
@@ -176,6 +178,15 @@ export function expandPlanAsset(chains: ConsumerChain[], asset: PlanAsset) {
     for (const b of c.branches) if (b.asset === asset.name) visit(b);
   }
   asset.uses.forEach((u) => focus.add(u.reader));
+  if (
+    asset.production &&
+    !branches.some(
+      ({ branch }) => branch.asset === asset.name && !branch.session,
+    )
+  ) {
+    if (asset.production.anchor) focus.add(asset.production.anchor);
+    asset.production.steps.forEach((step) => focus.add(step));
+  }
   return { asset, branches, focus: [...focus] };
 }
 
@@ -252,16 +263,19 @@ export function planGraph(
     }
     if (ancestors.size) focused.add(id);
   }
-  for (const { owner, branch: b } of expanded?.branches ?? []) {
-    const steps = b.session ? [] : b.steps;
-    let from = b.session ? null : b.anchor;
+  function production(
+    asset: string,
+    from: string | null,
+    steps: string[],
+    owner: string,
+  ) {
     const anchor = from && cards.get(from);
     if (anchor) anchor.shared = true;
-    let y = cards.get(b.anchor ?? owner)?.y ?? 0;
+    let y = cards.get(from ?? owner)?.y ?? 0;
     while (occupied.has(y)) y += 110;
     occupied.add(y);
     let column = 0;
-    for (const id of [...steps, assetId(b.asset)]) {
+    for (const id of [...steps, assetId(asset)]) {
       if (from && cards.has(from))
         column = Math.max(
           column,
@@ -272,6 +286,29 @@ export function planGraph(
       from = id;
       column++;
     }
+    return { column, y };
+  }
+  if (
+    expanded?.asset.production &&
+    !expanded.branches.some(
+      ({ branch }) => branch.asset === expanded.asset.name && !branch.session,
+    )
+  ) {
+    const { asset } = expanded;
+    production(
+      asset.name,
+      expanded.asset.production.anchor,
+      expanded.asset.production.steps,
+      asset.uses[0]?.owner ?? "Root",
+    );
+  }
+  for (const { owner, branch: b } of expanded?.branches ?? []) {
+    const { column, y } = production(
+      b.asset,
+      b.session ? null : b.anchor,
+      b.session ? [] : b.steps,
+      owner,
+    );
     const recipient = b.feeds ?? owner;
     if (b.feeds) sideCard(recipient, column, y);
     deliveries.add(JSON.stringify([b.asset, recipient, b.via]));
@@ -323,6 +360,20 @@ export function planGraph(
 
 export function scriptSteps(data: Snapshot, method: string) {
   const bindings = new Map(data.bindings.map((b) => [b.method, b]));
+  if (data.source === "prototype") {
+    const calls = bindings.get(method)?.reachable ?? [
+      method,
+      ...data.references
+        .filter((r) => r.caller === method)
+        .map((r) => r.callee),
+    ];
+    return [...new Set(calls)].map((id) => ({
+      effect: bindings.get(id)?.effect ?? id,
+      method: id,
+      handler: bindings.get(id)?.handler ?? undefined,
+      via: id === method ? "入口" : "可达方法",
+    }));
+  }
   const seen = new Set<string>();
   const steps: {
     effect: string;
@@ -343,7 +394,7 @@ export function scriptSteps(data: Snapshot, method: string) {
       effect: owner,
       method,
       via,
-      handler: via === "session" ? undefined : b?.handler,
+      handler: via === "session" ? undefined : (b?.handler ?? undefined),
     });
   }
   visit(method, "入口");

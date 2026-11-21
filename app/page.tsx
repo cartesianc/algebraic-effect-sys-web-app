@@ -44,7 +44,7 @@ import {
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
 import { SourcePanel, type Draft, type Drafts } from "./source-panel";
-import { useWorkspace } from "./workspace-api";
+import { request, useWorkspace } from "./workspace-api";
 
 const theme = createTheme({
   palette: { primary: { main: "#117a66" } },
@@ -64,10 +64,51 @@ const tabs = {
 type Tab = keyof typeof tabs;
 const declarationTab = (tab: Tab) => tab === "facade" || tab === "cards";
 
+function MissingPrototype({
+  route,
+  onGenerated,
+  disabled,
+}: {
+  route: string;
+  onGenerated: () => void;
+  disabled: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function generate() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request(route + "/plan", { method: "POST" });
+      onGenerated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="loading" role="status">
+      {error && <Alert severity="error">{error}</Alert>}
+      <span>{busy ? "正在生成图分析…" : "尚无 Generated/Prototype.hs"}</span>
+      <Button
+        variant="contained"
+        title="运行框架的 workflow 命令，生成本命名空间的 Generated 模块"
+        disabled={disabled || busy}
+        onClick={generate}
+      >
+        生成图分析
+      </Button>
+    </div>
+  );
+}
+
 export default function Home() {
   const [tab, setTab] = useState<Tab>("plan");
   const [chosen, setChosen] = useState("");
   const [revision, setRevision] = useState(0);
+  const [planRevision, setPlanRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [symbol, setSymbol] = useState("");
@@ -90,9 +131,9 @@ export default function Home() {
     ns && declarationTab(tab) ? route + "/facade" : null,
     revision,
   );
-  const plan = useWorkspace<Snapshot>(
+  const plan = useWorkspace<Snapshot | null>(
     ns && tab === "plan" ? route + "/plan" : null,
-    revision,
+    revision + planRevision,
   );
   const ast = useWorkflowReport(tab === "workflow" ? ns : "", String(revision));
   const tree = useMemo(
@@ -310,9 +351,7 @@ export default function Home() {
             )}
             {plan.value?.chains && (
               <div className="bar-stats">
-                <span title="SDK 根据当前工作树计算的入口与生产分支">
-                  gen 剧本
-                </span>
+                <span title="读取生成模块中的 Effect 图">Prototype.hs</span>
                 <span>
                   消费节点 <b>{plan.value.chains.length}</b>
                 </span>
@@ -507,7 +546,7 @@ export default function Home() {
                           <h3>gen 剧本</h3>
                           <small>
                             {new Date(plan.value.analyzedAt).toLocaleString()} ·
-                            当前工作树
+                            Generated/Prototype.hs
                           </small>
                           {bindings.length > 1 && (
                             <select
@@ -540,6 +579,12 @@ export default function Home() {
                               </li>
                             ))}
                           </ol>
+                          {entry?.shape && (
+                            <details>
+                              <summary>生成的方法结构</summary>
+                              <pre>{entry.shape}</pre>
+                            </details>
+                          )}
                           {!!entry?.source && (
                             <details>
                               <summary>Handler 实现</summary>
@@ -567,6 +612,13 @@ export default function Home() {
                   />
                 )}
               </div>
+            ) : tab === "plan" && plan.value === null && ns && !problem ? (
+              <MissingPrototype
+                key={ns}
+                route={route}
+                disabled={!!command.result?.running}
+                onGenerated={() => setPlanRevision((r) => r + 1)}
+              />
             ) : (
               !problem && (
                 <div className="loading">
@@ -580,7 +632,7 @@ export default function Home() {
                     <>
                       <CircularProgress size={20} />
                       {tab === "plan"
-                        ? "正在读取 SDK 的 gen 剧本…"
+                        ? "正在读取 Generated/Prototype.hs…"
                         : "正在读取…"}
                     </>
                   )}
@@ -595,7 +647,7 @@ export default function Home() {
               onCreated={(_, name) => {
                 setAdding(false);
                 setSelected(name);
-                setNotice("注册已保存，剧本已按新声明重新生成。");
+                setNotice("注册已保存。");
                 setRevision((r) => r + 1);
               }}
             />
