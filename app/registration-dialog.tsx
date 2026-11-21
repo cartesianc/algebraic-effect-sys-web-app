@@ -1,0 +1,316 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import {
+  Alert,
+  Autocomplete,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  MenuItem,
+  TextField,
+} from "@mui/material";
+import { type Snapshot } from "./console-model";
+
+const roles = {
+  Excu: ["handler"],
+  Scoped: ["open", "close"],
+  Pure: ["handler"],
+  Context: ["parser"],
+  Stream: ["handler"],
+  Middleware: ["handler"],
+  Error: ["detect", "resolve"],
+} as const;
+type Kind = keyof typeof roles;
+type Choice = { value: string; label: string };
+
+function SelectField({
+  label,
+  value,
+  options,
+  change,
+}: {
+  label: string;
+  value: string;
+  options: Choice[];
+  change: (value: string) => void;
+}) {
+  return (
+    <TextField
+      select
+      size="small"
+      label={label}
+      value={value}
+      onChange={(e) => change(e.target.value)}
+    >
+      {options.map((o) => (
+        <MenuItem key={o.value} value={o.value}>
+          {o.label}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+const choices = (labels: string[]) =>
+  labels.map((label) => ({ value: label, label }));
+
+export function RegistrationDialog({
+  data,
+  onClose,
+  onCreated,
+}: {
+  data: Snapshot;
+  onClose: () => void;
+  onCreated: (snapshot: Snapshot, name: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<Kind>("Excu");
+  const [input, setInput] = useState("Root");
+  const [bindings, setBindings] = useState<Record<string, string>>({});
+  const [assetType, setAssetType] = useState("String");
+  const [contract, setContract] = useState("");
+  const [requireAsset, setRequireAsset] = useState(true);
+  const [stream, setStream] = useState(false);
+  const [demands, setDemands] = useState<string[]>([]);
+  const [targets, setTargets] = useState<string[]>([]);
+  const [intercept, setIntercept] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const effects = data.registrations.map((r) => r.effect);
+  const handlers = [...new Set(data.bindings.map((b) => b.handler))].sort();
+  const assets = effects.flatMap((e) =>
+    e.typing.asset ? [e.typing.asset.contract] : [],
+  );
+  const demandOptions = assets.flatMap((c) =>
+    ["requires", "requests", "streams"].map((a) => a + " " + c),
+  );
+  const targetOptions = [
+    ...handlers.map((h) => "RaisedBy " + h),
+    ...effects
+      .filter((e) => e.typing.kind === "Scoped")
+      .map((e) => "ScopeFaultIn " + e.name),
+    ...effects
+      .filter((e) => e.typing.kind === "Context")
+      .map((e) => "ContextFaultIn " + e.name),
+  ];
+  const allowDemands = kind !== "Middleware" && kind !== "Pure";
+  const duplicate = effects.some((e) => e.name === name.trim());
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || duplicate || !name.trim()) return;
+    const typing: Record<string, unknown> = { kind };
+    for (const role of roles[kind]) typing[role] = bindings[role] || null;
+    if (kind === "Context")
+      Object.assign(typing, {
+        asset: { type: assetType.trim(), contract: contract.trim() },
+        require: requireAsset,
+        stream,
+      });
+    if (kind === "Middleware") typing.intercept = intercept;
+    if (kind === "Error")
+      typing.handles = targets.map((t) => {
+        const [kind, target] = t.split(" ");
+        return { kind, target };
+      });
+    const effect = {
+      name: name.trim(),
+      typing,
+      input: kind === "Middleware" ? "None" : input,
+      demands: allowDemands
+        ? demands.map((d) => {
+            const [access, contract] = d.split(" ");
+            return { access, contract };
+          })
+        : [],
+    };
+    setBusy(true);
+    setFailure("");
+    try {
+      const response = await fetch(
+        `/api/v1/console/namespaces/${encodeURIComponent(data.namespace)}/registrations`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "If-Match": `"${data.analyzedAt}"`,
+          },
+          body: JSON.stringify({ schemaVersion: 1, effect }),
+        },
+      );
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof error.detail === "string"
+            ? error.detail
+            : `保存失败（HTTP ${response.status}）`,
+        );
+      }
+      onCreated(await response.json(), effect.name);
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "保存失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function multiple(
+    label: string,
+    options: string[],
+    value: string[],
+    change: (values: string[]) => void,
+  ) {
+    return (
+      <Autocomplete
+        multiple
+        size="small"
+        options={options}
+        value={value}
+        onChange={(_, next) => change(next)}
+        renderInput={(params) => <TextField {...params} label={label} />}
+      />
+    );
+  }
+  return (
+    <Dialog
+      open
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby="register-title"
+    >
+      <form onSubmit={submit}>
+        <DialogTitle id="register-title">添加 Effect 注册</DialogTitle>
+        <DialogContent dividers>
+          <div className="registration-form">
+            <div className="form-row">
+              <TextField
+                label="Effect 名称"
+                autoFocus
+                required
+                size="small"
+                value={name}
+                placeholder="ProcessBatch"
+                error={duplicate}
+                helperText={duplicate ? "名称已注册" : undefined}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <SelectField
+                label="类别"
+                value={kind}
+                options={choices(Object.keys(roles))}
+                change={(v) => {
+                  setKind(v as Kind);
+                  setBindings({});
+                  setFailure("");
+                }}
+              />
+            </div>
+            <SelectField
+              label="Input"
+              value={kind === "Middleware" ? "None" : input}
+              options={choices(
+                kind === "Middleware"
+                  ? ["None"]
+                  : [
+                      "Root",
+                      ...effects
+                        .filter((e) => e.typing.kind !== "Middleware")
+                        .map((e) => e.name),
+                    ],
+              )}
+              change={setInput}
+            />
+            <div className="form-row">
+              {roles[kind].map((role) => (
+                <SelectField
+                  key={role}
+                  label={role}
+                  value={bindings[role] || ""}
+                  options={[
+                    { value: "", label: "未绑定" },
+                    ...choices(handlers),
+                  ]}
+                  change={(value) =>
+                    setBindings({ ...bindings, [role]: value })
+                  }
+                />
+              ))}
+            </div>
+            {kind === "Context" && (
+              <>
+                <div className="form-row">
+                  <TextField
+                    size="small"
+                    label="资产契约"
+                    required
+                    value={contract}
+                    onChange={(e) => setContract(e.target.value)}
+                  />
+                  <TextField
+                    size="small"
+                    label="表示类型"
+                    required
+                    value={assetType}
+                    onChange={(e) => setAssetType(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <FormControlLabel
+                    label="require"
+                    control={
+                      <Checkbox
+                        checked={requireAsset}
+                        onChange={(e) => setRequireAsset(e.target.checked)}
+                      />
+                    }
+                  />
+                  <FormControlLabel
+                    label="stream"
+                    control={
+                      <Checkbox
+                        checked={stream}
+                        onChange={(e) => setStream(e.target.checked)}
+                      />
+                    }
+                  />
+                </div>
+              </>
+            )}
+            {kind === "Middleware" &&
+              multiple(
+                "intercept",
+                ["ExcuKind", "ScopedKind", "PureKind", "StreamKind"],
+                intercept,
+                setIntercept,
+              )}
+            {kind === "Error" &&
+              multiple("handles", targetOptions, targets, setTargets)}
+            {allowDemands &&
+              multiple("Demands", demandOptions, demands, setDemands)}
+            {failure && <Alert severity="error">{failure}</Alert>}
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            disableElevation
+            disabled={busy || duplicate || !name.trim()}
+          >
+            {busy ? "正在校验并保存…" : "保存注册"}
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
