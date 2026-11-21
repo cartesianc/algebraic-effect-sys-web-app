@@ -1,5 +1,6 @@
 import {
   declaredHandlers,
+  type ConsumerChain,
   type FacadeGraph,
   type Snapshot,
 } from "./console-model";
@@ -85,7 +86,104 @@ export function facadeGraph(
   return { items, links };
 }
 
-export function planGraph(data: Snapshot, selected: string | null): GraphView {
+type Branch = ConsumerChain["branches"][number];
+export type PlanAsset = {
+  name: string;
+  representation?: string;
+  continuous: boolean;
+  uses: { reader: string; access: string; owner: string }[];
+};
+
+export function planAssets(data: Snapshot): PlanAsset[] {
+  const effects = new Map(
+    data.registrations.map(({ effect }) => [effect.name, effect]),
+  );
+  const providers = new Map(
+    data.registrations.flatMap(({ effect }) =>
+      effect.typing.asset
+        ? [[effect.typing.asset.contract, effect.typing] as const]
+        : [],
+    ),
+  );
+  const assets = new Map<string, PlanAsset>();
+  function recordUse(
+    name: string,
+    reader: string,
+    access: string,
+    owner: string,
+  ) {
+    const provider = providers.get(name);
+    const asset = assets.get(name) ?? {
+      name,
+      representation: provider?.asset?.type,
+      continuous: provider?.stream === true,
+      uses: [],
+    };
+    if (
+      !asset.uses.some(
+        (u) => u.reader === reader && u.access === access && u.owner === owner,
+      )
+    )
+      asset.uses.push({ reader, access, owner });
+    assets.set(name, asset);
+  }
+  function reads(reader: string, owner: string) {
+    for (const d of effects.get(reader)?.demands ?? [])
+      if (d.access === "requires" || d.access === "streams")
+        recordUse(d.contract, reader, d.access, owner);
+  }
+  for (const c of data.chains ?? []) {
+    reads(c.effect, c.effect);
+    for (const b of c.branches) {
+      recordUse(b.asset, b.feeds ?? c.effect, b.via, c.effect);
+      if (!b.session) for (const step of b.steps) reads(step, c.effect);
+    }
+  }
+  return [...assets.values()];
+}
+
+export function consumerAncestors(chains: ConsumerChain[], selected: string) {
+  const parents = new Map(chains.map((c) => [c.effect, c.parents]));
+  const seen = new Set<string>();
+  function visit(name: string) {
+    if (seen.has(name)) return;
+    seen.add(name);
+    for (const p of parents.get(name) ?? []) visit(p.effect);
+  }
+  if (parents.has(selected)) visit(selected);
+  return seen;
+}
+
+// A nested branch supplies a step of its outer branch. Keep that relation scoped to its SDK entry.
+export function expandPlanAsset(chains: ConsumerChain[], asset: PlanAsset) {
+  const branches: { owner: string; branch: Branch }[] = [];
+  const focus = new Set([assetId(asset.name)]);
+  for (const c of chains) {
+    const visible = new Set<Branch>();
+    function visit(b: Branch) {
+      if (visible.has(b)) return;
+      visible.add(b);
+      if (!b.session) {
+        if (b.anchor) focus.add(b.anchor);
+        b.steps.forEach((step) => focus.add(step));
+        for (const inner of c.branches)
+          if (inner.feeds && b.steps.includes(inner.feeds)) visit(inner);
+      }
+      focus.add(assetId(b.asset));
+      focus.add(b.feeds ?? c.effect);
+      branches.push({ owner: c.effect, branch: b });
+    }
+    for (const b of c.branches) if (b.asset === asset.name) visit(b);
+  }
+  asset.uses.forEach((u) => focus.add(u.reader));
+  return { asset, branches, focus: [...focus] };
+}
+
+export function planGraph(
+  data: Snapshot,
+  ancestors: Set<string>,
+  expanded: ReturnType<typeof expandPlanAsset> | null,
+): GraphView {
   const chains = data.chains ?? [];
   const effects = new Map(
     data.registrations.map(({ effect }) => [effect.name, effect]),
@@ -102,15 +200,9 @@ export function planGraph(data: Snapshot, selected: string | null): GraphView {
   );
   const cards = new Map<string, GraphItem>(),
     edges = new Map<string, GraphLink>();
-  const focused = new Set<string>(),
+  const focused = new Set(ancestors),
     focusedEdges = new Set<string>();
-  const byName = new Map(chains.map((c) => [c.effect, c]));
-  function focus(name: string) {
-    if (focused.has(name)) return;
-    focused.add(name);
-    for (const parent of parents.get(name) ?? []) focus(parent);
-  }
-  if (selected && byName.has(selected)) focus(selected);
+  if (ancestors.size) focused.add("Root");
   function edge(link: GraphLink, active: boolean) {
     const key = JSON.stringify([link.from, link.to, link.access, link.label]);
     edges.set(key, link);
@@ -149,40 +241,71 @@ export function planGraph(data: Snapshot, selected: string | null): GraphView {
   }
   const sideStart = Math.max(1, ...widths.values()) * 270;
   const occupied = new Set<number>();
-  for (const c of chains) {
-    const active = focused.has(c.effect);
-    for (const b of c.branches) {
-      const steps = b.session ? [] : b.steps;
-      let from = b.session ? null : b.anchor;
-      let y = cards.get(b.anchor ?? c.effect)?.y ?? 0;
-      while (occupied.has(y)) y += 110;
-      occupied.add(y);
-      let column = 0;
-      for (const id of [...steps, assetId(b.asset)]) {
-        if (!cards.has(id)) {
-          const kind = effects.get(id)?.typing.kind ?? "Asset";
-          cards.set(id, {
-            ...card(id, kind, sideStart + column * 240, y),
-            production: true,
-          });
-        }
-        if (active) focused.add(id);
-        if (from)
-          edge({ from, to: id, production: true, lateral: true }, active);
-        from = id;
-        column++;
-      }
-      const recipient = b.feeds ?? c.effect;
-      if (active) focused.add(recipient);
+  const deliveries = new Set<string>();
+  function sideCard(id: string, column: number, y: number) {
+    if (!cards.has(id)) {
+      const kind = effects.get(id)?.typing.kind ?? "Asset";
+      cards.set(id, {
+        ...card(id, kind, sideStart + column * 240, y),
+        production: true,
+      });
+    }
+    if (ancestors.size) focused.add(id);
+  }
+  for (const { owner, branch: b } of expanded?.branches ?? []) {
+    const steps = b.session ? [] : b.steps;
+    let from = b.session ? null : b.anchor;
+    const anchor = from && cards.get(from);
+    if (anchor) anchor.shared = true;
+    let y = cards.get(b.anchor ?? owner)?.y ?? 0;
+    while (occupied.has(y)) y += 110;
+    occupied.add(y);
+    let column = 0;
+    for (const id of [...steps, assetId(b.asset)]) {
+      if (from && cards.has(from))
+        column = Math.max(
+          column,
+          1 + Math.floor((cards.get(from)!.x - sideStart) / 240),
+        );
+      sideCard(id, column, y);
+      if (from) edge({ from, to: id, production: true, lateral: true }, true);
+      from = id;
+      column++;
+    }
+    const recipient = b.feeds ?? owner;
+    if (b.feeds) sideCard(recipient, column, y);
+    deliveries.add(JSON.stringify([b.asset, recipient, b.via]));
+    edge(
+      {
+        from: assetId(b.asset),
+        to: recipient,
+        access: b.via,
+        lateral: true,
+        label: b.session ? "会话" : b.via,
+        session: b.session,
+      },
+      true,
+    );
+  }
+  if (expanded) {
+    const asset = expanded.asset;
+    const id = assetId(asset.name);
+    for (const u of asset.uses) {
+      if (deliveries.has(JSON.stringify([asset.name, u.reader, u.access])))
+        continue;
+      // Passive reads and stream deliveries have no producer invocation in this entry.
+      const y = cards.get(u.owner)?.y ?? 0;
+      sideCard(id, 0, y);
+      sideCard(u.reader, 1, y);
       edge(
         {
-          from: assetId(b.asset),
-          to: recipient,
-          access: b.via,
-          label: b.session ? "会话" : b.via,
-          session: b.session,
+          from: id,
+          to: u.reader,
+          access: u.access,
+          label: u.access,
+          lateral: true,
         },
-        active,
+        true,
       );
     }
   }

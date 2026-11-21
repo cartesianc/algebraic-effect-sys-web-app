@@ -77,22 +77,23 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
           visibility: data.ports.includes("source") ? "visible" : "hidden",
         }}
       />
-      {data.ports.includes("right") && (
+      {(
+        [
+          ["right", "source", Position.Right],
+          ["left", "target", Position.Left],
+          ["source-left", "source", Position.Left],
+          ["target-right", "target", Position.Right],
+        ] as const
+      ).map(([id, type, position]) => (
         <Handle
-          id="right"
-          type="source"
-          position={Position.Right}
+          key={id}
+          id={id}
+          type={type}
+          position={position}
           isConnectable={false}
+          style={{ visibility: data.ports.includes(id) ? "visible" : "hidden" }}
         />
-      )}
-      {data.ports.includes("left") && (
-        <Handle
-          id="left"
-          type="target"
-          position={Position.Left}
-          isConnectable={false}
-        />
-      )}
+      ))}
       <div className="node-line">
         <span className="type-icon" style={{ color, background: bg }}>
           <Icon size={17} />
@@ -267,10 +268,15 @@ export function Graph({
       view.items.map((item) => [item.id, new Set<string>()]),
     );
     if (view.main) ports.set("main", new Set());
+    const columns = new Map(view.items.map((item) => [item.id, item.x]));
     const edges: Edge[] = view.links.map((link) => {
       const { from, to, shared, production, inChain, type, relation } = link;
-      ports.get(from)?.add(link.lateral ? "right" : "source");
-      ports.get(to)?.add(link.lateral ? "left" : "target");
+      const reverse =
+        link.lateral && (columns.get(from) ?? 0) > (columns.get(to) ?? 0);
+      const sourceHandle = reverse ? "source-left" : "right";
+      const targetHandle = reverse ? "target-right" : "left";
+      ports.get(from)?.add(link.lateral ? sourceHandle : "source");
+      ports.get(to)?.add(link.lateral ? targetHandle : "target");
       const active = from === selected || to === selected;
       const color = inChain
         ? "#386f9b"
@@ -290,7 +296,7 @@ export function Graph({
         ]),
         source: from,
         target: to,
-        ...(link.lateral && { sourceHandle: "right", targetHandle: "left" }),
+        ...(link.lateral && { sourceHandle, targetHandle }),
         type: relation ? "workflow" : (type ?? "smoothstep"),
         ...((link.request || link.label) && {
           label: link.label ?? (link.session ? "会话" : "requests"),

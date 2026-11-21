@@ -1,5 +1,89 @@
 import { Box, Layers3 } from "lucide-react";
 import { type FacadeGraph } from "./console-model";
+import { type PlanAsset } from "./workbench-graph";
+
+export function PlanAssetPanel({
+  assets,
+  ancestors,
+  expanded,
+  toggle,
+}: {
+  assets: PlanAsset[];
+  ancestors: Set<string>;
+  expanded: string | null;
+  toggle: (asset: string) => void;
+}) {
+  return (
+    <aside className="asset-panel" aria-label="gen 剧本资产">
+      <header className="asset-heading">
+        <Layers3 size={16} />
+        <h2>资产</h2>
+        <span>{assets.length}</span>
+      </header>
+      <div className="asset-list">
+        {assets.map((asset) => {
+          const open = asset.name === expanded;
+          const modes = [
+            ...new Set(
+              asset.uses
+                .filter((u) => ancestors.has(u.owner))
+                .map((u) => u.access),
+            ),
+          ];
+          return (
+            <article
+              key={asset.name}
+              className={`asset-entry${modes.length ? " demanded" : ""}`}
+            >
+              <button
+                className="asset-toggle"
+                aria-expanded={open}
+                onClick={() => toggle(asset.name)}
+              >
+                <Box size={16} />
+                <span className="asset-name">
+                  <strong>{asset.name}</strong>
+                  <small>{asset.representation}</small>
+                  {!!modes.length && (
+                    <span className="access-modes">
+                      {modes.map((mode) => (
+                        <span key={mode}>{mode}</span>
+                      ))}
+                    </span>
+                  )}
+                </span>
+              </button>
+              {open && (
+                <div className="production">
+                  {asset.continuous && <p>由会话交付</p>}
+                  <dl>
+                    {[...new Set(asset.uses.map((u) => u.access))].map(
+                      (access) => (
+                        <div key={access}>
+                          <dt>{access}</dt>
+                          <dd>
+                            {[
+                              ...new Set(
+                                asset.uses
+                                  .filter((u) => u.access === access)
+                                  .map((u) => u.reader),
+                              ),
+                            ].join("、")}
+                          </dd>
+                        </div>
+                      ),
+                    )}
+                  </dl>
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {!assets.length && <p>当前剧本没有资产依赖。</p>}
+      </div>
+    </aside>
+  );
+}
 
 export function AssetPanel({
   graph,
