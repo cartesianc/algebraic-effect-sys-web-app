@@ -1,19 +1,13 @@
-import {
-  flatten,
-  type Effect,
-  type Snapshot,
-  type Workflow,
-} from "./console-model";
+import { type Workflow } from "./console-model";
 
 export const cardWidth = 180;
 export const cardHeight = 60;
 export const expandedCardHeight = 85;
 export const scopeBraceDepth = 11;
 export const scopeTitleHeight = 18;
-const rowGap = 108;
-const columnGap = 255;
 
 export type GraphItem = {
+  muted?: boolean;
   id: string;
   label: string;
   kind: string;
@@ -26,6 +20,10 @@ export type GraphItem = {
   inChain?: boolean;
 };
 export type GraphLink = {
+  label?: string;
+  access?: string;
+  muted?: boolean;
+  lateral?: boolean;
   request?: string;
   session?: boolean;
   from: string;
@@ -49,284 +47,6 @@ export type GraphView = {
 
 export function assetId(contract: string) {
   return "asset:" + contract;
-}
-
-type Predecessor = { effect: Effect; request?: string; session?: boolean };
-
-function predecessorsFromBindings(
-  bindings: Snapshot["bindings"],
-  effects: Map<string, Effect>,
-) {
-  const result = new Map<string, Predecessor[]>();
-  const owners = new Map(bindings.map((b) => [b.method, b.effect]));
-  for (const binding of bindings) {
-    const incoming = result.get(binding.effect) ?? [];
-    const steps = binding.before ?? [];
-    for (const step of binding.raw ? [...steps, binding.raw] : steps) {
-      const name = step.effect ?? owners.get(step.method);
-      const effect = name ? effects.get(name) : undefined;
-      if (!effect || incoming.some((edge) => edge.effect.name === name)) continue;
-      const session = step.kind === "session";
-      const request = session || step.kind === "requests"
-        ? effect.typing.asset?.contract
-        : undefined;
-      incoming.push({ effect, request, session });
-    }
-    result.set(binding.effect, incoming);
-  }
-  return result;
-}
-
-function predecessorsFromRegistrations(
-  effects: Map<string, Effect>,
-  contexts: Map<string, Effect>,
-) {
-  const result = new Map<string, Predecessor[]>();
-  for (const effect of effects.values()) {
-    const incoming: Predecessor[] = [];
-    for (const { access, contract } of effect.demands) {
-      const context = contexts.get(contract);
-      if (access === "requests" && context)
-        incoming.push({ effect: context, request: contract });
-    }
-    const input = effects.get(effect.input);
-    if (input) incoming.push({ effect: input });
-    result.set(effect.name, incoming);
-  }
-  return result;
-}
-
-export function chainIndex(snapshot: Snapshot) {
-  const effects = new Map(
-    snapshot.registrations.map(({ effect }) => [effect.name, effect]),
-  );
-  const contexts = new Map<string, Effect>();
-  for (const effect of effects.values()) {
-    if (effect.typing.asset) contexts.set(effect.typing.asset.contract, effect);
-  }
-
-  const predecessors = snapshot.bindings.some((b) => b.before !== undefined)
-    ? predecessorsFromBindings(snapshot.bindings, effects)
-    : predecessorsFromRegistrations(effects, contexts);
-  const demandUsers = {
-    requests: new Map<string, string[]>(),
-    requires: new Map<string, string[]>(),
-    streams: new Map<string, string[]>(),
-  };
-  for (const effect of effects.values()) {
-    for (const { access, contract } of effect.demands) {
-      if (access !== "requests" && access !== "requires" && access !== "streams") continue;
-      const uses = demandUsers[access];
-      const names = uses.get(contract) ?? [];
-      if (!names.includes(effect.name)) names.push(effect.name);
-      uses.set(contract, names);
-    }
-  }
-  function script(terminal: string) {
-    const seen = new Set<string>(),
-      ordered: Effect[] = [];
-    function visit(effect: Effect) {
-      if (seen.has(effect.name)) return;
-      seen.add(effect.name);
-      for (const p of predecessors.get(effect.name) ?? []) {
-        if (!p.session) visit(p.effect);
-      }
-      ordered.push(effect);
-    }
-    const last = effects.get(terminal);
-    if (last) visit(last);
-    return ordered;
-  }
-  const terminals = new Set<string>(),
-    deciding = new Set<string>();
-  for (const node of flatten(snapshot.workflow)) {
-    if (node.effect) terminals.add(node.effect);
-    if (!node.selector) continue;
-    terminals.add(node.selector);
-    // SDK candidateCases includes inherited requires. Only the Context attached
-    // to this selector (possibly via Pure) provides the deciding asset.
-    for (const candidate of node.children) {
-      for (
-        let e = effects.get(candidate.effect ?? "");
-        e;
-        e = effects.get(e.input)
-      ) {
-        for (const demand of e.demands) {
-          const context = contexts.get(demand.contract);
-          if (demand.access !== "requires" || !context || context.typing.stream)
-            continue;
-          let anchor = effects.get(context.input);
-          while (anchor?.typing.kind === "Pure")
-            anchor = effects.get(anchor.input);
-          if (anchor?.name === node.selector) deciding.add(demand.contract);
-        }
-      }
-    }
-  }
-  const chains = new Map<string, Effect[]>();
-  const owners = new Map<string, string[]>();
-  for (const terminal of terminals) {
-    const path = script(terminal);
-    chains.set(terminal, path);
-    for (const e of path) {
-      const users = owners.get(e.name) ?? [];
-      users.push(terminal);
-      owners.set(e.name, users);
-    }
-  }
-  const consumers = new Set(owners.keys());
-  const requestedContexts = new Set<string>();
-  for (const name of consumers) {
-    for (const p of predecessors.get(name) ?? []) {
-      if (p.request && !p.session) requestedContexts.add(p.effect.name);
-    }
-  }
-  const requestedSteps = new Set<string>();
-  const assets = [...contexts].map(([contract, context]) => {
-    const chain = script(context.name);
-    const requesting = demandUsers.requests.get(contract) ?? [],
-      reading = demandUsers.requires.get(contract) ?? [],
-      streaming = demandUsers.streams.get(contract) ?? [];
-    const continuous = !!context.typing.stream;
-    if (!continuous && requestedContexts.has(context.name)) {
-      for (const e of chain) requestedSteps.add(e.name);
-    }
-    const unrequested =
-      !deciding.has(contract) && !requesting.length && !(continuous && streaming.length);
-    return {
-      ...context.typing.asset!,
-      id: assetId(contract),
-      chain,
-      requesting,
-      reading,
-      streaming,
-      continuous,
-      readable: context.typing.require === true,
-      deciding: deciding.has(contract),
-      unrequested,
-    };
-  });
-  const handlers = new Map<string, Set<string>>();
-  for (const b of snapshot.bindings) {
-    if (!handlers.has(b.effect)) handlers.set(b.effect, new Set());
-    handlers.get(b.effect)!.add(b.handler);
-  }
-  return {
-    effects,
-    consumers,
-    chains,
-    assets,
-    handlers,
-    predecessors,
-    owners,
-    requestedSteps,
-    script,
-  };
-}
-export type ChainIndex = ReturnType<typeof chainIndex>;
-
-export function consumerSelection(
-  index: ChainIndex | null,
-  name: string | null,
-) {
-  if (!index || !name || !index.consumers.has(name))
-    return { path: [], choices: [] };
-  const mounted = index.chains.get(name);
-  if (mounted) return { path: mounted, choices: [] };
-  const owners = index.owners.get(name)!;
-  if (owners.length === 1)
-    return { path: index.chains.get(owners[0])!, choices: [] };
-  return { path: index.script(name), choices: owners };
-}
-
-export function chainDemands(path: Effect[]) {
-  const demands = new Map<string, Set<string>>();
-  for (const effect of path) {
-    for (const { contract, access } of effect.demands) {
-      if (!demands.has(contract)) demands.set(contract, new Set());
-      demands.get(contract)!.add(access);
-    }
-  }
-  return demands;
-}
-
-export function consoleView(
-  index: ChainIndex,
-  selected: Effect[],
-  producer: Effect[],
-): GraphView {
-  const producing = new Set(producer.map((e) => e.name));
-  const consuming = new Set(selected.map((e) => e.name));
-  const expanded = new Set([...index.consumers, ...producing]);
-  const visible = new Set(expanded);
-  // A session request shows its Context as an endpoint. Only an explicitly
-  // expanded production chain or an independent caller exposes its internals.
-  for (const name of expanded) {
-    for (const p of index.predecessors.get(name) ?? []) {
-      if (p.session) visible.add(p.effect.name);
-    }
-  }
-  function incoming(name: string) {
-    return expanded.has(name) ? index.predecessors.get(name) ?? [] : [];
-  }
-  const items: GraphItem[] = [],
-    links: GraphLink[] = [];
-  // Each Input or request starts in an earlier row. A shared producer occupies one card.
-  const rows = new Map<string, number>(),
-    widths: number[] = [];
-  function row(name: string): number {
-    const cached = rows.get(name);
-    if (cached !== undefined) return cached;
-    rows.set(name, 0);
-    let depth = 0;
-    for (const { effect } of incoming(name)) {
-      if (visible.has(effect.name))
-        depth = Math.max(depth, row(effect.name) + 1);
-    }
-    rows.set(name, depth);
-    return depth;
-  }
-  for (const name of visible) {
-    const effect = index.effects.get(name)!;
-    const depth = row(name),
-      lane = widths[depth] ?? 0;
-    widths[depth] = lane + 1;
-    const shared = (index.owners.get(name)?.length ?? 0) > 1;
-    const caption = [
-      index.requestedSteps.has(name) && "requests 前驱",
-      shared && "共用",
-      effect.typing.kind,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    items.push({
-      id: name,
-      label: name,
-      kind: effect.typing.kind,
-      caption,
-      detail:
-        [...(index.handlers.get(name) ?? [])].join(" · ") || "无 Handler 绑定",
-      x: lane * columnGap,
-      y: depth * rowGap,
-      shared,
-      production: producing.has(name),
-      inChain: consuming.has(name),
-    });
-    for (const p of incoming(name)) {
-      const from = p.effect.name;
-      if (!visible.has(from)) continue;
-      links.push({
-        from,
-        to: name,
-        type: depth - row(from) > 1 ? "detour" : undefined,
-        request: p.request,
-        session: p.session,
-        production: producing.has(name) && (!!p.session || producing.has(from)),
-        inChain: consuming.has(name) && (!!p.session || consuming.has(from)),
-      });
-    }
-  }
-  return { items, links };
 }
 
 export function workflowView(

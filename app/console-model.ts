@@ -20,6 +20,12 @@ export type Effect = {
     kind: string;
     stream?: boolean;
     require?: boolean;
+    handler?: string | null;
+    parser?: string | null;
+    open?: string | null;
+    close?: string | null;
+    detect?: string | null;
+    resolve?: string | null;
     asset?: { type: string; contract: string };
   };
   demands: { access: string; contract: string }[];
@@ -32,7 +38,8 @@ export type Workflow = {
   children: Workflow[];
 };
 export type EntryStep = {
-  kind: "requests" | "input" | "session";
+  kind: "requests" | "input" | "session" | "anchor";
+  for?: string[];
   method: string;
   effect: string | null;
 };
@@ -42,6 +49,7 @@ export type RawStep = {
   effect: string | null;
 };
 export type Snapshot = {
+  chains?: ConsumerChain[];
   namespace: string;
   analyzedAt: string;
   registrations: { effect: Effect }[];
@@ -56,6 +64,39 @@ export type Snapshot = {
   references: { from: string; to: string; caller: string; callee: string }[];
   workflow: Workflow;
 };
+export type ConsumerChain = {
+  effect: string;
+  kind: "Excu" | "Scoped";
+  parents: {
+    effect: string;
+    via: "input" | "anchor" | "select";
+    for?: string[];
+    through?: string;
+  }[];
+  branches: {
+    asset: string;
+    context: string;
+    anchor: string | null;
+    steps: string[];
+    feeds: string | null;
+    via: "requests" | "select";
+    session: boolean;
+  }[];
+};
+export type Facade = {
+  namespace: string;
+  revision: string;
+  editable: boolean;
+  files: string[];
+  error?: string;
+  registrations: { effect: Effect; range?: number[] }[];
+};
+export function declaredHandlers(effect: Effect) {
+  const t = effect.typing;
+  return [t.handler, t.parser, t.open, t.close, t.detect, t.resolve].filter(
+    (name): name is string => typeof name === "string",
+  );
+}
 export const styles = {
   Asset: [Layers3, "#285d75", "#dbedf4"],
   Pure: [Braces, "#4864b0", "#ebeffb"],

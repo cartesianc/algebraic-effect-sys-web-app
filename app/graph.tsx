@@ -77,6 +77,22 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
           visibility: data.ports.includes("source") ? "visible" : "hidden",
         }}
       />
+      {data.ports.includes("right") && (
+        <Handle
+          id="right"
+          type="source"
+          position={Position.Right}
+          isConnectable={false}
+        />
+      )}
+      {data.ports.includes("left") && (
+        <Handle
+          id="left"
+          type="target"
+          position={Position.Left}
+          isConnectable={false}
+        />
+      )}
       <div className="node-line">
         <span className="type-icon" style={{ color, background: bg }}>
           <Icon size={17} />
@@ -253,8 +269,8 @@ export function Graph({
     if (view.main) ports.set("main", new Set());
     const edges: Edge[] = view.links.map((link) => {
       const { from, to, shared, production, inChain, type, relation } = link;
-      ports.get(from)?.add("source");
-      ports.get(to)?.add("target");
+      ports.get(from)?.add(link.lateral ? "right" : "source");
+      ports.get(to)?.add(link.lateral ? "left" : "target");
       const active = from === selected || to === selected;
       const color = inChain
         ? "#386f9b"
@@ -264,15 +280,21 @@ export function Graph({
             ? "#168c79"
             : "#85979f";
       return {
-        id: JSON.stringify([from, to, link.request, link.session]),
+        id: JSON.stringify([
+          from,
+          to,
+          link.request,
+          link.session,
+          link.access,
+          link.label,
+        ]),
         source: from,
         target: to,
+        ...(link.lateral && { sourceHandle: "right", targetHandle: "left" }),
         type: relation ? "workflow" : (type ?? "smoothstep"),
-        ...(link.request && {
-          label: link.session ? "会话" : "requests",
-          ariaLabel: link.session
-            ? `${to} 请求会话 ${link.request} · ${from}`
-            : `${to} requests ${link.request} · ${from}`,
+        ...((link.request || link.label) && {
+          label: link.label ?? (link.session ? "会话" : "requests"),
+          ariaLabel: `${from} → ${to} · ${link.label ?? link.request}`,
           labelStyle: { fill: color, fontSize: 11 },
           labelBgStyle: { fill: "#f8fbfa" },
         }),
@@ -286,7 +308,16 @@ export function Graph({
         style: {
           stroke: color,
           strokeWidth: shared || production || inChain ? 3 : active ? 2.5 : 1.5,
-          strokeDasharray: link.session ? "2 4" : link.request ? "6 3" : undefined,
+          opacity: link.muted ? 0.22 : 1,
+          strokeDasharray:
+            link.session || link.access === "streams"
+              ? "2 4"
+              : link.access === "requires"
+                ? "3 5"
+                : link.request ||
+                    ["requests", "anchor", "select"].includes(link.access ?? "")
+                  ? "7 3"
+                  : undefined,
           cursor: selectLinks ? "pointer" : undefined,
         },
         markerEnd: { type: MarkerType.ArrowClosed, color },
@@ -306,7 +337,9 @@ export function Graph({
           ...item,
           active,
           ports: [...ports.get(item.id)!],
-          dim: !!needle && !item.label.toLowerCase().includes(needle),
+          dim:
+            item.muted ||
+            (!!needle && !item.label.toLowerCase().includes(needle)),
         },
       };
     });

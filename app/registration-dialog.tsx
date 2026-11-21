@@ -14,8 +14,7 @@ import {
   MenuItem,
   TextField,
 } from "@mui/material";
-import { type Snapshot } from "./console-model";
-import { type ChainIndex } from "./chain-view";
+import { declaredHandlers, type Facade, type Snapshot } from "./console-model";
 
 const roles = {
   Excu: ["handler"],
@@ -61,12 +60,10 @@ const choices = (labels: string[]) =>
 
 export function RegistrationDialog({
   data,
-  index,
   onClose,
   onCreated,
 }: {
-  data: Snapshot;
-  index: ChainIndex;
+  data: Facade;
   onClose: () => void;
   onCreated: (snapshot: Snapshot, name: string) => void;
 }) {
@@ -84,22 +81,41 @@ export function RegistrationDialog({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const effects = data.registrations.map((r) => r.effect);
-  const handlers = [...new Set(data.bindings.map((b) => b.handler))].sort();
-  const demandOptions = index.assets.flatMap((asset) =>
+  const handlers = [...new Set(effects.flatMap(declaredHandlers))].sort();
+  const assets = effects.flatMap(({ typing }) =>
+    typing.asset
+      ? [
+          {
+            contract: typing.asset.contract,
+            readable: typing.require,
+            continuous: typing.stream,
+          },
+        ]
+      : [],
+  );
+  const demandOptions = assets.flatMap((asset) =>
     [
       ...(asset.readable ? ["requires"] : []),
       "requests",
       ...(asset.continuous ? ["streams"] : []),
     ].map((a) => a + " " + asset.contract),
   );
-  const missing = index.assets.filter(
+  const missing = assets.filter(
     (a) =>
-      a.unrequested &&
+      !effects.some((e) =>
+        e.demands.some(
+          (d) =>
+            d.contract === a.contract &&
+            (d.access === "requests" || d.access === "streams"),
+        ),
+      ) &&
       demands.includes("requires " + a.contract) &&
       !demands.includes("requests " + a.contract) &&
       !(a.continuous && demands.includes("streams " + a.contract)),
   );
-  const requested = index.assets.filter((a) => demands.includes("requests " + a.contract));
+  const requested = assets.filter((a) =>
+    demands.includes("requests " + a.contract),
+  );
   const targetOptions = [
     ...handlers.map((h) => "RaisedBy " + h),
     ...effects
@@ -149,7 +165,7 @@ export function RegistrationDialog({
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "If-Match": `"${data.analyzedAt}"`,
+            "If-Match": `"${data.revision}"`,
           },
           body: JSON.stringify({ schemaVersion: 1, effect }),
         },
@@ -198,7 +214,7 @@ export function RegistrationDialog({
       aria-labelledby="register-title"
     >
       <form onSubmit={submit}>
-        <DialogTitle id="register-title">添加 Effect 注册</DialogTitle>
+        <DialogTitle id="register-title">添加 Facade 注册声明</DialogTitle>
         <DialogContent dividers>
           <div className="registration-form">
             <div className="form-row">
@@ -306,13 +322,14 @@ export function RegistrationDialog({
               multiple("handles", targetOptions, targets, setTargets)}
             {allowDemands &&
               multiple("Demands", demandOptions, demands, setDemands)}
-            {allowDemands && requested.map((a) => (
-              <small key={a.contract}>
-                {a.continuous
-                  ? `requests 启动或加入 ${a.contract} 的会话，取当前一条供本次调用使用。`
-                  : `requests 将 ${a.contract} 的生产入口作为本 effect 的前驱执行。`}
-              </small>
-            ))}
+            {allowDemands &&
+              requested.map((a) => (
+                <small key={a.contract}>
+                  {a.continuous
+                    ? `requests 启动或加入 ${a.contract} 的会话，取当前一条供本次调用使用。`
+                    : `requests 将 ${a.contract} 的生产入口作为本 effect 的前驱执行。`}
+                </small>
+              ))}
             {allowDemands && demands.some((d) => d.startsWith("streams ")) && (
               <small>streams 用于 lifelong 的末端，每条交付驱动一次。</small>
             )}
@@ -334,12 +351,13 @@ export function RegistrationDialog({
                     </Button>
                   }
                 >
-                  {a.contract} 还没有被请求，生成会报 Asset never requested。
+                  当前声明中没有请求 {a.contract}。若它不是 alternative
+                  的判定资产，SDK 会报 Asset never requested。
                 </Alert>
               ))}
             {kind === "Context" &&
               !stream &&
-              index.effects.get(input)?.typing.kind === "Excu" && (
+              effects.find((e) => e.name === input)?.typing.kind === "Excu" && (
                 <small>
                   普通 parser 由请求方驱动。alternative
                   也可以用它判定候选；单独执行 Input 句柄不会发布这份资产。

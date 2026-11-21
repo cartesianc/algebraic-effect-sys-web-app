@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 export function proxy(request: NextRequest) {
   // Browsers omit Origin on same-origin GETs. Forward the verified page origin
-  // for the read-only Workflow routes, which use the same binding as commands.
+  // for workspace reads, which use the same binding as commands.
   const headers = new Headers(request.headers);
   if (
     request.method === "GET" &&
@@ -23,8 +23,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/api/v1/console/namespaces",
-    "/api/v1/console/namespaces/:namespace/workflow",
-  ],
+  matcher: ["/api/v1/console/namespaces/:path*"],
 };

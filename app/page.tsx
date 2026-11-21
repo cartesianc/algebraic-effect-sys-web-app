@@ -1,386 +1,165 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
-  Autocomplete,
   Button,
-  Chip,
   CircularProgress,
   IconButton,
-  TextField,
   ThemeProvider,
-  Tooltip,
   createTheme,
 } from "@mui/material";
 import {
-  ArrowRight,
-  Boxes,
   Braces,
   ChevronRight,
-  CircleDot,
   Code2,
   FileCode2,
+  FolderCode,
   Hammer,
   Play,
   Plus,
-  X,
-  FolderCode,
-  GitBranch,
-  GitFork,
-  Layers3,
-  PanelRight,
   RefreshCw,
-  Search,
   Terminal,
+  X,
 } from "lucide-react";
 import { Graph } from "./graph";
-import {
-  chainDemands,
-  chainIndex,
-  consumerSelection,
-  consoleView,
-  workflowView,
-} from "./chain-view";
-import { AssetPanel } from "./asset-panel";
+import { AssetPanel, declaredProducer } from "./asset-panel";
+import { workflowView } from "./chain-view";
+import { facadeGraph, planGraph, scriptSteps } from "./workbench-graph";
 import { CommandOutput, useCommand } from "./command-panel";
 import { RegistrationDialog } from "./registration-dialog";
 import {
+  declaredHandlers,
   flatten,
-  styleOf,
   type Effect,
+  type Facade,
   type Snapshot,
-  type Workflow,
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
-
-const emptyPath: Effect[] = [];
+import { SourcePanel, type Draft, type Drafts } from "./source-panel";
+import { useWorkspace } from "./workspace-api";
 
 const theme = createTheme({
   palette: { primary: { main: "#117a66" } },
   typography: {
     fontFamily: "Inter, 'Segoe UI', 'Microsoft YaHei', sans-serif",
   },
-  shape: { borderRadius: 8 },
 });
-async function get<T>(
-  route: string,
-  signal: AbortSignal,
-  notFound?: T,
-): Promise<T> {
-  const r = await fetch("/api/v1/console/namespaces" + route, {
-    signal,
-    cache: "no-store",
-  });
-  if (r.status === 404 && notFound !== undefined) return notFound;
-  if (!r.ok) throw Error(`FastAPI 请求失败（${r.status}）`);
-  return r.json();
-}
-function Badge({ kind }: { kind: string }) {
-  const [, color, background] = styleOf(kind);
-  return (
-    <Chip
-      label={kind}
-      size="small"
-      sx={{
-        color,
-        background,
-        height: 22,
-        fontFamily: "monospace",
-        fontSize: 11,
-        fontWeight: 700,
-      }}
-    />
-  );
-}
-function Inspector({
-  data,
-  namespace,
-  workflow,
-  selected,
-  select,
-  openEffect,
-}: {
-  data: Snapshot | null;
-  namespace: string;
-  workflow?: Workflow;
-  selected: string;
-  select: (id: string) => void;
-  openEffect: (id: string) => void;
-}) {
-  const ast =
-    workflow &&
-    flatten(workflow).find((n) => JSON.stringify(n.path) === selected);
-  const effectName = workflow ? ast?.effect : selected;
-  const effect = data?.registrations.find(
-    (row) => row.effect.name === effectName,
-  )?.effect;
-  const bindings = data?.bindings.filter((b) => b.effect === effectName) ?? [];
-  const related =
-    data?.references.filter(
-      (r) => r.from === effectName || r.to === effectName,
-    ) ?? [];
-  if (!effect && !ast) return null;
-  return (
-    <aside className="inspector">
-      <div className="panel-bar">
-        <strong>
-          <PanelRight size={17} /> {workflow ? "节点详情" : "注册详情"}
-        </strong>
-        <IconButton
-          aria-label="关闭详情"
-          size="small"
-          onClick={() => select("")}
-        >
-          <X size={16} />
-        </IconButton>
-      </div>
-      <div className="inspect-head">
-        <Badge kind={workflow ? (ast?.kind ?? "Node") : effect!.typing.kind} />
-        <h2>{effect?.name ?? ast?.effect ?? ast?.kind}</h2>
-        <span className="mono muted">
-          {namespace}.{workflow ? "AST" : "Effects"}
-        </span>
-      </div>
-      {workflow && ast && (
-        <div className="inspect-group">
-          <h3>挂载位置</h3>
-          <code>[{ast.path.join(", ")}]</code>
-          {effect && ast.effect && (
-            <Button
-              size="small"
-              onClick={() => openEffect(ast.effect!)}
-              endIcon={<ArrowRight size={14} />}
-            >
-              查看注册
-            </Button>
-          )}
-        </div>
-      )}
-      {effect && (
-        <>
-          <div className="inspect-group">
-            <h3>注册契约</h3>
-            <dl>
-              <dt>Input</dt>
-              <dd>{effect.input}</dd>
-              {effect.typing.asset && (
-                <>
-                  <dt>Asset</dt>
-                  <dd>
-                    {effect.typing.asset.contract}{" "}
-                    <small>@{effect.typing.asset.type}</small>
-                  </dd>
-                </>
-              )}
-              <dt>Demands</dt>
-              <dd>
-                {effect.demands.length
-                  ? effect.demands.map((d, i) => (
-                      <span className="demand" key={i}>
-                        {d.access} {d.contract}
-                      </span>
-                    ))
-                  : "—"}
-              </dd>
-            </dl>
-          </div>
-          <div className="inspect-group">
-            <h3>
-              <Code2 size={14} /> Handler <em>{bindings.length}</em>
-            </h3>
-            {bindings.length ? (
-              bindings.map((b) => (
-                <div className="handler" key={b.method}>
-                  <strong>{b.handler}</strong>
-                  <small>{b.method}</small>
-                  <pre tabIndex={0}>{b.source ?? "尚无手写方法体"}</pre>
-                </div>
-              ))
-            ) : (
-              <p>无 Handler 绑定</p>
-            )}
-          </div>
-          {!workflow && related.length > 0 && (
-            <div className="inspect-group">
-              <h3>
-                直接方法引用 <em>{related.length}</em>
-              </h3>
-              {related.map((r) => (
-                <div className="reference" key={r.caller + "→" + r.callee}>
-                  {r.caller}
-                  <ArrowRight size={12} />
-                  {r.callee}
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-    </aside>
-  );
-}
+const empty: Effect[] = [];
+const tabs = {
+  facade: "声明图",
+  source: "手写源码",
+  gened: "生成源码",
+  plan: "gen 剧本",
+  workflow: "Workflow",
+};
+type Tab = keyof typeof tabs;
+
 export default function Home() {
-  const [builds, setBuilds] = useState<Record<string, number>>({});
-  const command = useCommand((namespace) =>
-    setBuilds((prev) => ({
-      ...prev,
-      [namespace]: (prev[namespace] ?? 0) + 1,
-    })),
-  );
-  const [names, setNames] = useState<string[]>([]),
-    [ns, setNs] = useState(""),
-    [data, setData] = useState<Snapshot | null>(null);
-  const [workflow, setWorkflow] = useState(false),
-    [selection, setSelection] = useState<string | null>(null);
-  const [selectedTree, setSelectedTree] = useState<Workflow>();
-  const [reload, setReload] = useState(0),
-    [error, setError] = useState(""),
-    [ready, setReady] = useState(false);
-  useEffect(() => {
-    const c = new AbortController();
-    get<string[]>(workflow ? "?workflow=true" : "", c.signal)
-      .then((list) => {
-        if (c.signal.aborted) return;
-        setNames(list);
-        setReady(true);
-        setNs((n) =>
-          list.includes(n)
-            ? n
-            : list.includes("LinesDemo")
-              ? "LinesDemo"
-              : (list[0] ?? ""),
-        );
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) setError(e.message);
-      });
-    return () => c.abort();
-  }, [reload, workflow]);
-  useEffect(() => {
-    if (!ns) return;
-    const c = new AbortController();
-    get<Snapshot | null>("/" + encodeURIComponent(ns), c.signal, null)
-      .then((s) => {
-        if (!c.signal.aborted) setData(s);
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) setError(e.message);
-      });
-    return () => c.abort();
-  }, [ns, reload]);
-  const active = data?.namespace === ns ? data : null;
-  const ast = useWorkflowReport(
-    workflow ? ns : "",
-    JSON.stringify([reload, active?.analyzedAt, builds[ns]]),
-  );
-  const tree = useMemo(
-    () =>
-      ast.report
-        ? fromReport(ast.report.workflow, active?.workflow)
-        : active?.workflow,
-    [ast.report, active?.workflow],
-  );
-  const selected = workflow && selectedTree !== tree ? null : selection;
-  function setSelected(id: string | null) {
-    setSelection(id);
-    setSelectedTree(workflow ? tree : undefined);
-  }
-  const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<Tab>("facade");
+  const [chosen, setChosen] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [method, setMethod] = useState("");
   const [search, setSearch] = useState("");
-  const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
-  const [chainPick, setChainPick] = useState<string | null>(null);
-  const index = useMemo(() => (active ? chainIndex(active) : null), [active]);
-  const { path, choices } = useMemo(
-    () => consumerSelection(index, chainPick),
-    [index, chainPick],
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [drafts, setDrafts] = useState<Drafts>(new Map());
+  const names = useWorkspace<string[]>("?workflow=true", revision);
+  const list = names.value;
+  const ns = list?.includes(chosen)
+    ? chosen
+    : list?.includes("LinesDemo")
+      ? "LinesDemo"
+      : (list?.[0] ?? "");
+  const route = "/" + encodeURIComponent(ns);
+  const editing = tab === "facade" || tab === "source";
+  const facade = useWorkspace<Facade>(
+    ns && tab === "facade" ? route + "/facade" : null,
+    revision,
   );
-  const demands = useMemo(() => chainDemands(path), [path]);
-  const producer =
-    index?.assets.find((a) => a.id === expandedAsset)?.chain ?? emptyPath;
+  const plan = useWorkspace<Snapshot>(
+    ns && tab === "plan" ? route + "/plan" : null,
+    revision,
+  );
+  const ast = useWorkflowReport(tab === "workflow" ? ns : "", String(revision));
+  const tree = useMemo(
+    () => ast.report && fromReport(ast.report.workflow),
+    [ast.report],
+  );
+  const effects = useMemo(
+    () => facade.value?.registrations.map((r) => r.effect) ?? empty,
+    [facade.value],
+  );
+  const producer = useMemo(
+    () => declaredProducer(effects, selected),
+    [effects, selected],
+  );
   const view = useMemo(() => {
-    if (workflow) return tree ? workflowView(tree, selected) : null;
-    return index ? consoleView(index, path, producer) : null;
-  }, [index, workflow, tree, selected, path, producer]);
-  const selectItem = (id: string) => {
-    if (workflow) {
-      setSelected(id && id !== selected ? id : null);
-      return;
-    }
-    const next = id && id !== selected ? id : null;
-    setSelected(next);
-    if (!index?.consumers.has(id) && producer.some((e) => e.name === id))
-      return;
-    setChainPick(next && index?.consumers.has(next) ? next : null);
-  };
-  const allNodes = tree && workflow ? flatten(tree) : [];
-  const entries = workflow
-    ? (view?.items ?? []).map((n) => ({
-        id: n.id,
-        label: `${n.label}  ${n.id}`,
-      }))
-    : [
-        ...(index?.assets ?? []).map((a) => ({
-          id: a.id,
-          label: a.contract + " · 资产",
-        })),
-        ...(active?.registrations ?? []).map(({ effect }) => ({
-          id: effect.name,
-          label: effect.name,
-        })),
-      ];
-  const stats = workflow
-    ? tree
-      ? ([
-          [GitFork, "AST 节点", allNodes.length],
-          [GitBranch, "组合", allNodes.filter((n) => !n.effect).length],
-          [CircleDot, "挂载", allNodes.filter((n) => n.effect).length],
-        ] as const)
-      : []
-    : active
-      ? ([
-          [Boxes, "注册", active.registrations.length],
-          [GitBranch, "消费链", index!.chains.size],
-          [Layers3, "资产", index!.assets.length],
-          [
-            Code2,
-            "Handler",
-            new Set(active.bindings.map((b) => b.handler)).size,
-          ],
-        ] as const)
-      : [];
-  const showPanel = useCallback(
-    (next: boolean, effect: string | null = null) => {
-      setSearch("");
-      setChainPick(effect);
-      setExpandedAsset(null);
-      setWorkflow(next);
-      setSelection(effect);
-      setSelectedTree(undefined);
-      setAdding(false);
-    },
-    [],
-  );
+    if (tab === "facade" && facade.value && !facade.value.error)
+      return facadeGraph(effects, producer);
+    if (tab === "plan" && plan.value?.chains)
+      return planGraph(plan.value, selected);
+    if (tab === "workflow" && tree) return workflowView(tree, selected);
+    return null;
+  }, [tab, facade.value, effects, producer, plan.value, selected, tree]);
+  const command = useCommand(() => setRevision((r) => r + 1));
+  const current = view?.items.find((n) => n.id === selected);
+  const reg = (facade.value ?? plan.value)?.registrations.find(
+    (r) => r.effect.name === selected,
+  )?.effect;
+  const bindings =
+    plan.value?.bindings.filter((b) => b.effect === selected) ?? [];
+  const entry = bindings.find((b) => b.method === method) ?? bindings[0];
+  const steps =
+    entry && plan.value ? scriptSteps(plan.value, entry.method) : [];
+  const node =
+    tree && flatten(tree).find((n) => JSON.stringify(n.path) === selected);
+  const problem =
+    names.error ||
+    facade.error ||
+    facade.value?.error ||
+    plan.error ||
+    (tab === "workflow" && ast.error);
   useEffect(() => {
-    function readPanel() {
-      const hash = window.location.hash;
-      if (!hash)
-        window.history.replaceState(window.history.state, "", "#console");
-      showPanel(hash === "#workflow");
-    }
-    readPanel();
-    window.addEventListener("hashchange", readPanel);
-    return () => window.removeEventListener("hashchange", readPanel);
-  }, [showPanel]);
-  const refresh = () => {
-    setError("");
-    setChainPick(null);
-    setSelected(null);
-    setExpandedAsset(null);
-    setData(null);
-    setReady(false);
-    setReload((r) => r + 1);
-  };
+    const read = () => {
+      const id = location.hash.slice(1);
+      setTab(Object.hasOwn(tabs, id) ? (id as Tab) : "facade");
+      if (!id || id === "console")
+        history.replaceState(history.state, "", "#facade");
+      setAdding(false);
+      setSearch("");
+      setNotice("");
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  useEffect(() => {
+    if (!drafts.size) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [drafts]);
+  function updateDraft(key: string, draft?: Draft) {
+    setDrafts((old) => {
+      const next = new Map(old);
+      if (draft) next.set(key, draft);
+      else next.delete(key);
+      return next;
+    });
+  }
+  function openSource(name: string) {
+    setSymbol(name);
+  }
+  function select(id: string) {
+    setSelected(id === selected ? "" : id);
+    setMethod("");
+  }
   return (
     <ThemeProvider theme={theme}>
       <div className="shell">
@@ -392,40 +171,50 @@ export default function Home() {
           <div className="side-label">工作台</div>
           <nav>
             {[
-              { Icon: Terminal, label: "Console", ast: false },
-              { Icon: GitBranch, label: "Workflow", ast: true },
-            ].map(({ Icon, label, ast }) => (
+              {
+                id: "facade",
+                title: "代码编辑端",
+                Icon: Code2,
+                active: editing,
+              },
+              {
+                id: "gened",
+                title: "代码分析端",
+                Icon: FileCode2,
+                active: !editing,
+              },
+            ].map(({ id, title, Icon, active }) => (
               <a
-                key={label}
-                href={ast ? "#workflow" : "#console"}
-                aria-current={workflow === ast ? "page" : undefined}
-                className={workflow === ast ? "chosen" : ""}
+                key={id}
+                href={"#" + id}
+                className={active ? "chosen" : ""}
+                aria-current={active ? "page" : undefined}
               >
                 <Icon size={17} />
-                {label}
+                {title}
               </a>
             ))}
           </nav>
           <div className="side-label projects">
-            命名空间 <em>{names.length}</em>
+            命名空间 <em>{list?.length ?? "…"}</em>
           </div>
           <div className="names">
-            {names.map((n) => (
+            {list?.map((n) => (
               <button
                 key={n}
-                className={ns === n ? "current" : ""}
+                className={n === ns ? "current" : ""}
                 onClick={() => {
+                  setChosen(n);
+                  setSelected("");
+                  setSymbol("");
+                  setAdding(false);
+                  setNotice("");
                   setSearch("");
-                  setChainPick(null);
-                  setExpandedAsset(null);
-                  setNs(n);
-                  setSelected(null);
-                  setError("");
                 }}
               >
                 <FolderCode size={15} />
                 {n}
-                {ns === n && <i />}
+                {n === ns && <i />}
               </button>
             ))}
           </div>
@@ -435,281 +224,338 @@ export default function Home() {
         </aside>
         <main>
           <header className="topbar">
-            <div className="breadcrumb" aria-label="当前位置">
+            <div className="breadcrumb">
               <FolderCode size={16} />
-              <span>工作区</span>
-              <ChevronRight size={12} />
+              工作区
+              <ChevronRight size={14} />
               <b>{ns || "选择命名空间"}</b>
-              {ns && (
-                <>
-                  <ChevronRight size={12} />
-                  <FileCode2 size={14} />
-                  <b>{workflow ? "AST.hs" : "Effects.hs"}</b>
-                </>
-              )}
+              <ChevronRight size={14} />
+              {editing ? "Facade" : "Gened"}
             </div>
-            <div className="bar-stats">
-              {stats.map(([Icon, label, count]) => (
-                <span key={label}>
-                  <Icon size={14} />
-                  {label}
-                  <b>{count}</b>
+            <nav className="view-tabs" aria-label="视图">
+              {(Object.keys(tabs) as Tab[])
+                .filter((k) => editing === (k === "facade" || k === "source"))
+                .map((k) => (
+                  <a
+                    href={"#" + k}
+                    key={k}
+                    aria-current={k === tab ? "page" : undefined}
+                  >
+                    {tabs[k]}
+                  </a>
+                ))}
+            </nav>
+            {facade.value && (
+              <div className="bar-stats">
+                <span>
+                  注册 <b>{facade.value.registrations.length}</b>
                 </span>
-              ))}
-            </div>
+                <span>
+                  Handler{" "}
+                  <b>
+                    {
+                      new Set(
+                        facade.value.registrations.flatMap(({ effect }) =>
+                          declaredHandlers(effect),
+                        ),
+                      ).size
+                    }
+                  </b>
+                </span>
+              </div>
+            )}
+            {plan.value?.chains && (
+              <div className="bar-stats">
+                <span>
+                  消费节点 <b>{plan.value.chains.length}</b>
+                </span>
+              </div>
+            )}
             <div className="bar-tools">
               {view && (
-                <Autocomplete
-                  options={entries}
-                  size="small"
-                  value={null}
-                  inputValue={search}
-                  onInputChange={(_, value, reason) => {
-                    if (reason !== "reset") setSearch(value);
+                <input
+                  className="work-search"
+                  aria-label="查找节点"
+                  placeholder="查找节点"
+                  list="node-names"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    const n = view.items.find(
+                      (n) => n.label === e.target.value,
+                    );
+                    if (n) setSelected(n.id);
                   }}
-                  onChange={(_, item) => {
-                    if (item?.id.startsWith("asset:")) {
-                      requestAnimationFrame(() =>
-                        document.getElementById(item.id)?.focus(),
-                      );
-                    } else if (item) selectItem(item.id);
-                    setSearch("");
-                  }}
-                  popupIcon={<Search size={14} />}
-                  className="node-search"
-                  renderInput={(params) => (
-                    <TextField
-                      {...params}
-                      placeholder={workflow ? "查找节点" : "注册 / 资产"}
-                      slotProps={{
-                        ...params.slotProps,
-                        htmlInput: {
-                          ...params.slotProps?.htmlInput,
-                          "aria-label": "搜索图节点",
-                        },
-                      }}
-                    />
-                  )}
                 />
               )}
-              {active && !workflow && (
+              <datalist id="node-names">
+                {view?.items.map((n) => (
+                  <option key={n.id} value={n.label} />
+                ))}
+              </datalist>
+              {tab === "facade" && (
                 <Button
-                  className="add-button"
-                  variant="contained"
-                  disableElevation
                   size="small"
-                  startIcon={<Plus size={16} />}
+                  variant="contained"
+                  disabled={!facade.value?.editable}
+                  startIcon={<Plus size={15} />}
                   onClick={() => setAdding(true)}
                 >
                   添加注册
                 </Button>
               )}
-              {workflow &&
-                (ast.state === "missing" || ast.state === "stale") && (
+              {tab === "workflow" &&
+                (ast.state === "stale" || ast.state === "missing") && (
                   <>
-                    <span className="ast-state" role="status">
-                      {ast.state === "missing"
-                        ? "尚未生成"
-                        : "AST 已修改，未重新生成"}
-                      {ast.source === "optimized" && "（显示优化预览）"}
+                    <span className="ast-state">
+                      {ast.source === "optimized"
+                        ? "当前 AST 预览"
+                        : ast.state === "stale"
+                          ? "工作流报告已过期"
+                          : "尚无工作流报告"}
                     </span>
                     <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={
-                        ast.busy ||
-                        (command.result?.running &&
-                          command.result.namespace === ns)
-                      }
+                      disabled={ast.busy || command.result?.running}
                       onClick={ast.optimize}
-                      startIcon={
-                        ast.busy ? (
-                          <CircularProgress size={14} />
-                        ) : (
-                          <GitBranch size={15} />
-                        )
-                      }
                     >
-                      {ast.busy ? "优化中…" : "AST 优化"}
+                      AST 优化
                     </Button>
                   </>
                 )}
-              {active && (
-                <>
-                  <Button
-                    size="small"
-                    disabled={command.result?.running}
-                    onClick={() => command.start(ns, "compile")}
-                    startIcon={<Hammer size={15} />}
-                  >
-                    编译
-                  </Button>
-                  <Button
-                    size="small"
-                    disabled={command.result?.running}
-                    onClick={() => command.start(ns, "run")}
-                    startIcon={<Play size={15} />}
-                  >
-                    执行
-                  </Button>
-                </>
-              )}
+              <Button
+                size="small"
+                disabled={!ns || command.result?.running}
+                startIcon={<Hammer size={15} />}
+                onClick={() => command.start(ns, "compile")}
+              >
+                编译
+              </Button>
+              <Button
+                size="small"
+                disabled={!ns || command.result?.running}
+                startIcon={<Play size={15} />}
+                onClick={() => command.start(ns, "run")}
+              >
+                执行
+              </Button>
               {command.result && !command.open && (
                 <IconButton
-                  size="small"
                   aria-label="打开输出"
                   onClick={() => command.setOpen(true)}
                 >
                   <Terminal size={16} />
                 </IconButton>
               )}
-              <Tooltip
-                title={
-                  active
-                    ? `刷新快照 · ${new Date(active.analyzedAt).toLocaleString("zh-CN")}`
-                    : "刷新快照"
-                }
+              <IconButton
+                aria-label="刷新工作区"
+                onClick={() => setRevision((r) => r + 1)}
               >
-                <IconButton
-                  size="small"
-                  onClick={refresh}
-                  aria-label="刷新快照"
-                >
-                  <RefreshCw size={16} />
-                </IconButton>
-              </Tooltip>
-              <span
-                className={`connection ${error ? "offline" : ready ? "online" : ""}`}
-                role="img"
-                aria-label={
-                  error ? "连接异常" : ready ? "FastAPI 已连接" : "正在连接"
-                }
-                title={
-                  error ? "连接异常" : ready ? "FastAPI 已连接" : "正在连接"
-                }
-              />
+                <RefreshCw size={16} />
+              </IconButton>
             </div>
           </header>
-          <section
-            className="canvas"
-            aria-label={workflow ? "Workflow AST" : "Effect graph"}
-          >
-            {workflow && ast.error && (
+          <section className="canvas" aria-label={tabs[tab]}>
+            {notice && (
+              <Alert severity="success" onClose={() => setNotice("")}>
+                {notice}
+              </Alert>
+            )}
+            {problem && (
               <Alert severity="error" className="ast-diagnostics">
-                {ast.error}
+                {problem}
               </Alert>
             )}
-            {workflow && !!ast.report?.diagnostics.length && (
-              <Alert severity="warning" className="ast-diagnostics">
-                <ul>
-                  {ast.report.diagnostics.map((message, i) => (
-                    <li key={i}>{message}</li>
-                  ))}
-                </ul>
-              </Alert>
-            )}
-            {error ? (
-              <Alert
-                severity="error"
-                action={<Button onClick={refresh}>重试</Button>}
-              >
-                {error}
-              </Alert>
+            {tab === "workflow" &&
+              ast.report?.diagnostics.map((d, i) => (
+                <Alert severity="warning" key={i}>
+                  {d}
+                </Alert>
+              ))}
+            {ns && (tab === "source" || tab === "gened") ? (
+              <SourcePanel
+                key={ns + tab}
+                namespace={ns}
+                generated={tab === "gened"}
+                refresh={revision}
+                symbol={symbol}
+                drafts={drafts}
+                onDraft={updateDraft}
+                onSaved={() => setRevision((r) => r + 1)}
+              />
             ) : view ? (
-              <>
-                <div
-                  className={
-                    workflow ? "workflow-workspace" : "console-workspace"
-                  }
-                >
-                  <div
-                    className="chain-canvas"
-                    role="region"
-                    aria-label={workflow ? "Workflow" : "Effect 链画布"}
-                  >
-                    <Graph
-                      key={JSON.stringify([
-                        ns,
-                        active?.analyzedAt,
-                        workflow,
-                        workflow && ast.version,
-                      ])}
-                      view={view}
-                      producer={workflow ? emptyPath : producer}
-                      selectLinks={!workflow}
-                      selected={selected}
-                      onSelect={selectItem}
-                      search={search}
-                    />
-                    {selected && (
-                      <Inspector
-                        data={active}
-                        namespace={ns}
-                        workflow={workflow ? tree : undefined}
-                        selected={selected}
-                        select={setSelected}
-                        openEffect={(id) => {
-                          window.history.pushState(null, "", "#console");
-                          showPanel(false, id);
-                        }}
-                      />
+              <div
+                className={
+                  tab === "facade" ? "console-workspace" : "workflow-workspace"
+                }
+              >
+                <div className="chain-canvas">
+                  <Graph
+                    key={
+                      ns +
+                      tab +
+                      revision +
+                      (tab === "workflow" ? ast.version : "")
+                    }
+                    view={view}
+                    producer={producer}
+                    selected={selected}
+                    selectLinks={tab !== "workflow"}
+                    onSelect={select}
+                    search={search}
+                  />
+                  {current &&
+                    !(tab === "facade" && current.kind === "Asset") && (
+                      <aside className="inspector">
+                        <div className="panel-bar">
+                          <strong>{tabs[tab]}</strong>
+                          <IconButton
+                            aria-label="关闭详情"
+                            onClick={() => setSelected("")}
+                          >
+                            <X size={16} />
+                          </IconButton>
+                        </div>
+                        <div className="inspect-head">
+                          <small>{current.kind}</small>
+                          <h2>{current.label}</h2>
+                          {tab === "workflow" && node && (
+                            <>
+                              <code>AST [{node.path.join(", ")}]</code>
+                              {node.effect && (
+                                <Button
+                                  href="#facade"
+                                  onClick={() => setSelected(node.effect!)}
+                                >
+                                  查看声明
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        {reg && tab === "facade" && (
+                          <div className="inspect-group">
+                            <h3>注册声明</h3>
+                            <dl>
+                              <dt>Input</dt>
+                              <dd>{reg.input}</dd>
+                              {reg.typing.asset && (
+                                <>
+                                  <dt>产出</dt>
+                                  <dd>
+                                    {reg.typing.asset.contract} ·{" "}
+                                    {reg.typing.asset.type}
+                                  </dd>
+                                </>
+                              )}
+                              <dt>Handler</dt>
+                              <dd>
+                                {declaredHandlers(reg).join(" · ") || "—"}
+                              </dd>
+                              <dt>Demands</dt>
+                              <dd>
+                                {reg.demands.map((d) => (
+                                  <div key={d.access + d.contract}>
+                                    {d.access} {d.contract}
+                                  </div>
+                                ))}
+                              </dd>
+                            </dl>
+                            <Button href="#source">编辑声明源码</Button>
+                            {(reg.typing.kind === "Excu" ||
+                              reg.typing.kind === "Scoped") && (
+                              <Button href="#plan">查看 gen 剧本</Button>
+                            )}
+                          </div>
+                        )}
+                        {tab === "plan" && plan.value && (
+                          <div className="inspect-group">
+                            <h3>gen 剧本</h3>
+                            <small>
+                              {new Date(plan.value.analyzedAt).toLocaleString()}{" "}
+                              · 当前声明
+                            </small>
+                            {bindings.length > 1 && (
+                              <select
+                                aria-label="选择入口方法"
+                                value={entry.method}
+                                onChange={(e) => setMethod(e.target.value)}
+                              >
+                                {bindings.map((b) => (
+                                  <option key={b.method}>{b.method}</option>
+                                ))}
+                              </select>
+                            )}
+                            <ol className="script-steps">
+                              {steps.map((s, i) => (
+                                <li key={i}>
+                                  <small>
+                                    {s.via} · {s.effect}
+                                  </small>
+                                  {s.method ? (
+                                    <a
+                                      href="#gened"
+                                      onClick={() => openSource(s.method)}
+                                    >
+                                      {s.method}
+                                    </a>
+                                  ) : (
+                                    <span>会话交付</span>
+                                  )}
+                                  {s.handler && <code>{s.handler}</code>}
+                                </li>
+                              ))}
+                            </ol>
+                            {!!entry?.source && (
+                              <details>
+                                <summary>Handler 实现</summary>
+                                <pre>{entry.source}</pre>
+                              </details>
+                            )}
+                          </div>
+                        )}
+                      </aside>
                     )}
-                  </div>
-                  {!workflow && index && (
-                    <AssetPanel
-                      index={index}
-                      selection={path.at(-1)?.name ?? null}
-                      choices={choices}
-                      demands={demands}
-                      expanded={expandedAsset}
-                      onExpand={(id) => {
-                        setExpandedAsset((open) => (open === id ? null : id));
-                        setSelected(null);
-                      }}
-                      onChain={(name) => {
-                        setChainPick(name);
-                        setSelected(name);
-                      }}
-                      onInspect={setSelected}
-                    />
-                  )}
                 </div>
-                {adding && active && index && (
-                  <RegistrationDialog
-                    data={active}
-                    index={index}
-                    onClose={() => setAdding(false)}
-                    onCreated={(updated, name) => {
-                      setData(updated);
-                      setChainPick(null);
-                      setExpandedAsset(null);
-                      setSelected(name);
-                      setSearch("");
-                      setAdding(false);
-                    }}
+                {tab === "facade" && (
+                  <AssetPanel
+                    effects={effects}
+                    selected={selected}
+                    select={select}
+                    producer={producer}
                   />
                 )}
-              </>
-            ) : workflow && ns && (ast.state || ast.error) ? (
-              !ast.error && (
+              </div>
+            ) : (
+              !problem && (
                 <div className="loading">
-                  {ast.busy
-                    ? "正在分析 AST…"
-                    : "点击「AST 优化」预览当前工作流。"}
+                  {!ns && list?.length === 0 ? (
+                    "工作树中没有命名空间。"
+                  ) : tab === "plan" && plan.value ? (
+                    "这份快照没有 gen 剧本。"
+                  ) : tab === "workflow" && ast.state ? (
+                    "点击 AST 优化预览当前工作流。"
+                  ) : (
+                    <>
+                      <CircularProgress size={20} />
+                      正在读取…
+                    </>
+                  )}
                 </div>
               )
-            ) : ready && !names.length ? (
-              <Alert severity="info">
-                {workflow
-                  ? "当前工作树没有包含 AST.hs 的命名空间。"
-                  : "尚无分析快照。使用后端 snapshot 命令发布命名空间后刷新。"}
-              </Alert>
-            ) : (
-              <div className="loading">
-                <CircularProgress size={24} /> 正在加载分析快照…
-              </div>
             )}
           </section>
+          {adding && facade.value && (
+            <RegistrationDialog
+              data={facade.value}
+              onClose={() => setAdding(false)}
+              onCreated={(_, name) => {
+                setAdding(false);
+                setSelected(name);
+                setNotice("注册已保存，剧本已按新声明重新生成。");
+                setRevision((r) => r + 1);
+              }}
+            />
+          )}
           {command.open && command.result && (
             <CommandOutput
               result={command.result}

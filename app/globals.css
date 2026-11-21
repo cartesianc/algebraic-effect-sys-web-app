@@ -6,6 +6,27 @@
   --green: #117d69;
   --mono: "Cascadia Code", Consolas, monospace;
 }
+.view-tabs { display: flex; gap: 3px; }
+.view-tabs a { padding: 6px 10px; border-radius: 5px; font-size: 12px; color: var(--muted); text-decoration: none; }
+.view-tabs a[aria-current] { background: #e1f1ec; color: #116553; font-weight: 600; }
+.work-search, .file-list input { max-width: 130px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; }
+.source-panel { display: grid; grid-template-columns: clamp(160px, 21%, 265px) minmax(0, 1fr); min-height: 0; height: 100%; }
+.file-list { overflow: auto; padding: 10px; border-right: 1px solid var(--line); background: #f4f7f6; }
+.file-list h3 { margin: 12px 5px; font-size: 12px; }
+.file-list input { margin-bottom: 7px; }
+.file-list button, .script-steps button, .definition-line button { background: transparent; color: #315367; border: 0; font: 12px var(--mono); text-align: left; }
+.file-list button { display: block; width: 100%; padding: 6px; overflow-wrap: anywhere; }
+.file-list button.picked, .file-list button:hover { background: #dfede8; color: #135c4d; border-radius: 4px; }
+.file-list small { color: var(--muted); }
+.source-body { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: white; }
+.source-head, .definition-line, .source-message { padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.source-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.source-head span { color: var(--muted); }
+.source-body textarea { flex: 1; resize: none; padding: 12px 16px; white-space: pre; border: 0; outline-offset: -2px; background: #fbfcfc; color: #21373f; font: 13px/21px var(--mono); tab-size: 2; }
+.script-steps { padding-left: 24px; }
+.script-steps li { margin-bottom: 9px; }
+.script-steps small, .script-steps code { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.script-steps button, .definition-line button { padding: 2px 0; margin-right: 8px; color: #0d715f; text-decoration: underline; }
 * {
   box-sizing: border-box;
 }

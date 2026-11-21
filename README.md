@@ -1,10 +1,10 @@
 # aged donkey
 
-Console 从 AST 末端和 alternative 选择入口展开 SDK 导出的绑定。实线表示 Input 前驱或 raw 输入，标为 requests 的虚线连接普通资产的生产入口与请求方。标为「会话」的点线连接持续资产的 Context 与请求方，在这里停止展开。旧快照缺少 `bindings[].before` 时沿注册的 Input 和 requests 展开。点击末端会高亮完整剧本及其依赖。多个末端共用的注册显示一张卡片，每个请求方执行时仍各自请求。
+代码编辑端以 `#facade` 打开声明图。SDK 的 `read-effects` 读取当前 Effects.hs，图只展示写进声明的 Input 和各类 demand。点击资产可以查看它声明的生产链和使用方。添加注册从 JSON 生成并校验模板，手写源码页可以直接编辑已有模块。保存时校验文件版本。
 
-资产面板分别列出请求方、读取方和持续资产的订阅方。展开资产会在主画布定位它声明的生产链，包括嵌套请求与中间的 Pure。持续资产的 `requests` 启动或加入会话并固定当前一条，`requires` 读取已有会话，lifelong 末端用 `streams` 订阅。alternative 的判定资产由选择入口尝试解析。
+代码分析端以 `#gened` 打开磁盘上的 Generated 源码。模块索引、定义范围、模块内同名引用与语法诊断来自 Haskell 语法树。点击定义可定位到源码行。编辑 Facade 后，已经生成的代码仍可审阅。
 
-点击注册可查看 Handler 绑定和源码。顶栏「添加注册」通过 SDK 校验后写入当前命名空间的 `Effects.hs`。尚未挂载、也不生产资产的注册可通过顶栏搜索查看。
+`#plan` 向 SDK 请求当前声明的 gen 剧本。消费关系来自 `chains.parents`，生产侧枝来自 `branches`。选择入口可查看按 `before` 和 `raw` 展开的步骤，点击方法打开磁盘上对应的生成代码。SDK 拒绝当前声明时，本页显示原始诊断，两个源码页仍可使用。
 
 Workflow 顶部的 `main` 卡片标记阅读起点，业务卡片对应 AST 的 Node 挂载。Chain 用向下的直箭头连接相邻步骤。Parallel 从上方横向分叉，后续步骤沿中线向下连接。Alternative 横向展示候选分支。
 
@@ -14,6 +14,6 @@ Workflow 优先展示与源码指纹一致的 `Generated/Workflow.json`。报告
 
 顶栏「编译」生成并构建当前命名空间，「执行」在构建成功后运行程序。底部输出面板实时显示生成日志、编译诊断、程序输出和退出码，最多保留最近 256 Ki 个字符。收起面板可继续查看画布，点击「停止」可结束正在运行的任务。
 
-本地启动时先按后端 README 发布至少一个命名空间快照并启动 FastAPI，再运行 `npm ci` 和 `npm run dev`。页面通过 Next.js 的同源代理读取 `/api/v1/console/*`，默认后端为 `http://127.0.0.1:8000`。使用其他后端地址时，在启动开发服务器或生产构建之前设置 `EFFECT_API_URL`。
+本地启动时先按后端 README 绑定框架工作树并启动 FastAPI，再运行 `npm ci` 和 `npm run dev`。页面通过 Next.js 的同源代理读取 `/api/v1/console/*`，默认后端为 `http://127.0.0.1:8000`。使用其他后端地址时，在启动开发服务器或生产构建之前设置 `EFFECT_API_URL`。
 
 默认开发地址为 [aged donkey](http://127.0.0.1:3000)。
