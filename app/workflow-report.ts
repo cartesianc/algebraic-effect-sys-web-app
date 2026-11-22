@@ -16,11 +16,14 @@ type ReportNode = {
   kind: keyof typeof kinds;
   path: number[];
   effect?: string;
+  names?: string[];
+  sourcePaths?: number[][];
   children: ReportNode[];
 };
 type Source = { file: string; md5: string | null };
 type Report = {
   workflow: ReportNode;
+  source?: ReportNode;
   hanging?: {
     hooks: string[];
     targets: { name: string; paths: number[][] }[];
@@ -48,6 +51,16 @@ function matches(report: Report, current?: Record<string, string>) {
 const pollInterval = 3000;
 
 export function fromReport(report: Report, snapshot?: Workflow): Workflow {
+  const sourceBranches = new Map<string, string[]>();
+  function collect(node: ReportNode, inherited: string[]) {
+    const names = [
+      ...inherited,
+      ...(node.names ?? []).filter((n) => !n.endsWith(".AST.ast")),
+    ];
+    sourceBranches.set(JSON.stringify(node.path), names);
+    node.children.forEach((child) => collect(child, names));
+  }
+  if (report.source) collect(report.source, []);
   const mounts = new Map<string, NonNullable<Workflow["hanging"]>>();
   for (const { hooks, targets } of report.hanging ?? []) {
     for (const { name, paths } of targets) {
@@ -69,6 +82,13 @@ export function fromReport(report: Report, snapshot?: Workflow): Workflow {
       kind: kinds[node.kind],
       path: node.path,
       effect: node.effect,
+      branchNames: [
+        ...new Set(
+          (node.sourcePaths ?? [node.path]).flatMap(
+            (path) => sourceBranches.get(JSON.stringify(path)) ?? [],
+          ),
+        ),
+      ],
       selector: node.kind === "alternative" ? selectors.get(key) : undefined,
       hanging: mounts.get(key),
       children: node.children.map(convert),
@@ -94,27 +114,35 @@ async function read<T>(
   return response.json();
 }
 
-export function useWorkflowReport(namespace: string, revision: string) {
+export function useWorkflowReport(namespace: string, revision: string, editing: boolean) {
   const base = useNamespaceBase();
   const request = useMemo(
-    () => ({ namespace, revision }),
-    [namespace, revision],
+    () => ({ namespace, revision, editing }),
+    [namespace, revision, editing],
   );
   const [result, setResult] = useState<{
     request: typeof request;
     generated?: Generated;
     optimized?: Report;
     busy?: boolean;
+    readError?: string;
     error?: string;
   } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const optimizing = useRef(false);
   const url = `${base}/${encodeURIComponent(namespace)}/workflow`;
+  const current = result?.request === request ? result : undefined;
+  const watchReport = !editing || !!current?.optimized;
   useEffect(() => {
     if (!namespace) return;
     const c = new AbortController();
     controller.current = c;
     optimizing.current = false;
+    return () => c.abort();
+  }, [request, namespace, url]);
+  useEffect(() => {
+    if (!namespace || !watchReport) return;
+    const c = new AbortController();
     let polling = false;
     function check(first: boolean) {
       if (polling || (!first && document.visibilityState !== "visible")) return;
@@ -124,29 +152,25 @@ export function useWorkflowReport(namespace: string, revision: string) {
           if (c.signal.aborted) return;
           setResult((prev) => {
             const kept = prev?.request === request ? prev : undefined;
-            // Keep the object when nothing changed, so polling does not re-render.
-            if (
-              kept?.generated &&
-              JSON.stringify(kept.generated) === JSON.stringify(generated)
-            )
-              return kept;
             // An optimize result outlives a poll only while it matches the source.
             const optimized =
               kept?.optimized && matches(kept.optimized, generated.current)
                 ? kept.optimized
                 : undefined;
+            if (kept && !kept.readError && kept.optimized === optimized &&
+                JSON.stringify(kept.generated) === JSON.stringify(generated)) return kept;
             return {
+              ...kept,
               request,
               generated,
               optimized,
-              busy: kept?.busy,
-              error: first ? undefined : kept?.error,
+              readError: undefined,
             };
           });
         })
         .catch((error) => {
           if (!c.signal.aborted && first)
-            setResult({ request, error: error.message });
+            setResult((prev) => ({ ...(prev?.request === request ? prev : {}), request, readError: error.message }));
         })
         .finally(() => {
           polling = false;
@@ -163,23 +187,20 @@ export function useWorkflowReport(namespace: string, revision: string) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [request, namespace, url]);
+  }, [request, namespace, url, watchReport]);
 
-  const current = result?.request === request ? result : undefined;
   async function optimize() {
     const signal = controller.current?.signal;
-    if (!current?.generated || !signal || signal.aborted || optimizing.current)
+    if (!namespace || !signal || signal.aborted || optimizing.current)
       return;
     optimizing.current = true;
     const update = (change: { optimized?: Report; error?: string }) =>
       setResult((prev) =>
         prev?.request === request ? { ...prev, ...change, busy: false } : prev,
       );
-    setResult((prev) =>
-      prev?.request === request
-        ? { ...prev, busy: true, error: undefined }
-        : prev,
-    );
+    setResult((prev) => ({
+      ...(prev?.request === request ? prev : {}), request, busy: true, error: undefined,
+    }));
     try {
       const { report } = await read<{ report: Report }>(
         url + "/optimize",
@@ -198,9 +219,7 @@ export function useWorkflowReport(namespace: string, revision: string) {
     }
   }
   const generated = current?.generated;
-  // Once generated output is fresh it supersedes any preview of the same source.
-  const report =
-    generated?.state === "fresh" ? generated.report : current?.optimized;
+  const report = current?.optimized ?? (generated?.state === "fresh" ? generated.report : undefined);
   const source = report
     ? report === current?.optimized
       ? "optimized"
@@ -209,8 +228,10 @@ export function useWorkflowReport(namespace: string, revision: string) {
   return {
     state: generated?.state,
     busy: current?.busy,
-    error: current?.error,
+    error: current?.error ?? (!report ? current?.readError : undefined),
     optimize,
+    closePreview: () => setResult((prev) => prev?.request === request
+      ? { ...prev, optimized: undefined, error: undefined } : prev),
     report,
     source,
     // Changes whenever the displayed report changes, for remounting views.

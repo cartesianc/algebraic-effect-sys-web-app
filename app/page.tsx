@@ -6,6 +6,8 @@ import {
   Button,
   CircularProgress,
   IconButton,
+  Menu,
+  MenuItem,
   ThemeProvider,
   Tooltip,
   createTheme,
@@ -39,6 +41,11 @@ import {
 import { CommandOutput, useCommand } from "./command-panel";
 import { RegistrationDialog } from "./registration-dialog";
 import {
+  AuthoringDialog,
+  creationLabels,
+  type Creation,
+} from "./authoring-dialog";
+import {
   flatten,
   type Facade,
   type FacadeAsset,
@@ -47,6 +54,7 @@ import {
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
 import { WorkflowConsumer } from "./workflow-consumer";
+import { WorkflowEditor } from "./workflow-editor";
 import { SourcePanel, type Draft, type Drafts } from "./source-panel";
 import {
   NamespaceBase,
@@ -54,7 +62,13 @@ import {
   useNamespaceBase,
   useWorkspace,
 } from "./workspace-api";
-import { ProjectPanel, projectsUrl, type Project } from "./project-panel";
+import {
+  ProjectDialog,
+  ProjectPanel,
+  projectsUrl,
+  type Project,
+  type ProjectMode,
+} from "./project-panel";
 
 const theme = createTheme({
   palette: { primary: { main: "#117a66" } },
@@ -66,12 +80,13 @@ const tabs = {
   facade: "手写声明图",
   cards: "注册卡片",
   source: "手写源码",
+  "workflow-edit": "Workflow",
   plan: "生成 Effect 图",
   gened: "生成源码",
   workflow: "Workflow",
 };
 type Tab = keyof typeof tabs;
-const facadeTabs = ["facade", "cards", "source"] as const;
+const facadeTabs = ["facade", "workflow-edit", "cards", "source"] as const;
 const reviewTabs = ["plan", "gened", "workflow"] as const;
 const declarationTab = (tab: Tab) => tab === "facade" || tab === "cards";
 
@@ -119,6 +134,7 @@ function MissingPrototype({
 export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [active, setActive] = useState<Project>();
+  const [chosen, setChosen] = useState("");
   const [projectError, setProjectError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -127,12 +143,18 @@ export default function Home() {
     request<Project[]>(projectsUrl, { signal: controller.signal })
       .then((rows) => {
         if (controller.signal.aborted) return;
-        const linked = new URLSearchParams(location.search).get("project");
+        const params = new URLSearchParams(location.search);
+        const linked = params.get("project");
         const wanted = linked ?? localStorage.getItem("agedDonkey.project");
         const selected =
           rows.find((p) => p.id === wanted) ?? (linked ? undefined : rows[0]);
         setProjects(rows);
         setActive(selected);
+        setChosen(
+          selected && linked === selected.id
+            ? (params.get("namespace") ?? "")
+            : "",
+        );
         setProjectError(
           linked && !selected ? "此链接指向的项目未登记，请选择项目。" : "",
         );
@@ -146,7 +168,7 @@ export default function Home() {
       });
     return () => controller.abort();
   }, [catalogRevision]);
-  function chooseProject(project: Project) {
+  function chooseProject(project: Project, namespace?: string) {
     setProjects((rows) => [
       ...rows.filter((p) => p.id !== project.id),
       project,
@@ -157,6 +179,17 @@ export default function Home() {
     localStorage.setItem("agedDonkey.project", project.id);
     const url = new URL(location.href);
     url.searchParams.set("project", project.id);
+    const next = namespace ?? (project.id === active?.id ? chosen : "");
+    if (next) url.searchParams.set("namespace", next);
+    else url.searchParams.delete("namespace");
+    setChosen(next);
+    history.replaceState(history.state, "", url);
+  }
+  function chooseNamespace(name: string) {
+    setChosen(name);
+    const url = new URL(location.href);
+    if (active) url.searchParams.set("project", active.id);
+    url.searchParams.set("namespace", name);
     history.replaceState(history.state, "", url);
   }
   return (
@@ -168,6 +201,8 @@ export default function Home() {
         projects={projects}
         activeProject={active}
         chooseProject={chooseProject}
+        chosen={chosen}
+        chooseNamespace={chooseNamespace}
         refreshProjects={() => setCatalogRevision((r) => r + 1)}
         projectError={projectError}
         projectsLoaded={loaded}
@@ -180,19 +215,23 @@ function Workbench({
   projects,
   activeProject,
   chooseProject,
+  chosen,
+  chooseNamespace,
   refreshProjects,
   projectError,
   projectsLoaded,
 }: {
   projects: Project[];
   activeProject?: Project;
-  chooseProject: (project: Project) => void;
+  chooseProject: (project: Project, namespace?: string) => void;
+  chosen: string;
+  chooseNamespace: (namespace: string) => void;
   refreshProjects: () => void;
   projectError: string;
   projectsLoaded: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("plan");
-  const [chosen, setChosen] = useState("");
+  const [projectMode, setProjectMode] = useState<ProjectMode>();
   const [revision, setRevision] = useState(0);
   const [planRevision, setPlanRevision] = useState(0);
   const [selected, setSelected] = useState("");
@@ -201,7 +240,8 @@ function Workbench({
   const [sourceTarget, setSourceTarget] = useState<SourceLocation>();
   const [method, setMethod] = useState("");
   const [search, setSearch] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<Creation | null>(null);
+  const [createMenu, setCreateMenu] = useState<HTMLElement | null>(null);
   const [notice, setNotice] = useState("");
   const [drafts, setDrafts] = useState<Drafts>(new Map());
   const names = useWorkspace<string[]>(
@@ -215,16 +255,21 @@ function Workbench({
       ? "LinesDemo"
       : (list?.[0] ?? "");
   const route = "/" + encodeURIComponent(ns);
-  const editing = declarationTab(tab) || tab === "source";
+  const editing = declarationTab(tab) || tab === "source" || tab === "workflow-edit";
   const facade = useWorkspace<Facade>(
-    ns && declarationTab(tab) ? route + "/facade" : null,
+    ns && (declarationTab(tab) || adding === "registration")
+      ? route + "/facade"
+      : null,
     revision,
   );
   const plan = useWorkspace<Snapshot | null>(
     ns && tab === "plan" ? route + "/plan" : null,
     revision + planRevision,
   );
-  const ast = useWorkflowReport(tab === "workflow" ? ns : "", String(revision));
+  const workflowTab = tab === "workflow" || tab === "workflow-edit";
+  const ast = useWorkflowReport(workflowTab ? ns : "", String(revision), tab === "workflow-edit");
+  const editPreview = tab === "workflow-edit" && ast.source === "optimized";
+  const reportCanvas = tab === "workflow" || editPreview;
   const tree = useMemo(
     () => ast.report && fromReport(ast.report),
     [ast.report],
@@ -255,7 +300,7 @@ function Workbench({
       return facadeGraph(declaration, selected, openDeclarationAsset);
     if (tab === "plan" && plan.value?.chains)
       return planGraph(plan.value, ancestors, expanded);
-    if (tab === "workflow" && tree) return workflowView(tree, selected);
+    if (reportCanvas && tree) return workflowView(tree, selected);
     return null;
   }, [
     tab,
@@ -266,6 +311,7 @@ function Workbench({
     ancestors,
     expanded,
     tree,
+    reportCanvas,
   ]);
   const searchableNodes = tab === "facade" ? declaration?.cards : view?.items;
   const command = useCommand(editing ? "" : ns, revision, () =>
@@ -273,6 +319,15 @@ function Workbench({
   );
   function saved(namespace: string) {
     command.markSaved(namespace);
+    setRevision((r) => r + 1);
+  }
+  function enterCreatedNamespace(name: string) {
+    setSelected("");
+    setOpenAsset(null);
+    setSourceTarget(undefined);
+    setSearch("");
+    setNotice("已创建命名空间 " + name);
+    location.hash = "facade";
     setRevision((r) => r + 1);
   }
   const autoCompile =
@@ -294,7 +349,10 @@ function Workbench({
     facade.error ||
     facade.value?.error ||
     plan.error ||
-    (tab === "workflow" && ast.error);
+    (workflowTab && ast.error);
+  const optimizeBlocked = !ns ? "请先选择命名空间" :
+    !activeProject?.sdkReady ? "请先构建项目 SDK" :
+    command.result?.running ? "请等待当前命令结束" : "";
   useEffect(() => {
     const read = () => {
       const id = location.hash.slice(1);
@@ -305,7 +363,8 @@ function Workbench({
       setSelected((previous) =>
         previous.startsWith("asset:") ? "" : previous,
       );
-      setAdding(false);
+      setAdding(null);
+      setCreateMenu(null);
       setSearch("");
       setNotice("");
     };
@@ -404,15 +463,7 @@ function Workbench({
             active={activeProject}
             onProject={chooseProject}
             blocked={drafts.size > 0 || !!command.result?.running}
-            onNamespace={(name) => {
-              setChosen(name);
-              setSelected("");
-              setOpenAsset(null);
-              setSourceTarget(undefined);
-              setNotice("已创建命名空间 " + name);
-              location.hash = "facade";
-              saved(name);
-            }}
+            openDialog={setProjectMode}
           />
           <div className="names">
             {list?.map((n) => (
@@ -420,12 +471,12 @@ function Workbench({
                 key={n}
                 className={n === ns ? "current" : ""}
                 onClick={() => {
-                  setChosen(n);
+                  chooseNamespace(n);
                   setSelected("");
                   setOpenAsset(null);
                   setSymbol("");
                   setSourceTarget(undefined);
-                  setAdding(false);
+                  setAdding(null);
                   setNotice("");
                   setSearch("");
                 }}
@@ -510,38 +561,64 @@ function Workbench({
                   <option key={n.id} value={n.label} />
                 ))}
               </datalist>
-              {declarationTab(tab) && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  disabled={!facade.value?.editable}
-                  startIcon={<Plus size={15} />}
-                  onClick={() => setAdding(true)}
-                >
-                  添加注册
-                </Button>
+              {editing && tab !== "workflow-edit" && (
+                <>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    disabled={
+                      !activeProject || !!drafts.size || command.result?.running
+                    }
+                    startIcon={<Plus size={15} />}
+                    onClick={(e) => setCreateMenu(e.currentTarget)}
+                  >
+                    新建
+                  </Button>
+                  <Menu
+                    anchorEl={createMenu}
+                    open={!!createMenu}
+                    onClose={() => setCreateMenu(null)}
+                  >
+                    {(Object.keys(creationLabels) as Creation[])
+                      .map((k) => (
+                        <MenuItem
+                          key={k}
+                          disabled={
+                            !ns ||
+                            !activeProject?.sdkReady ||
+                            (k === "registration" &&
+                              facade.value?.editable === false)
+                          }
+                          onClick={() => {
+                            setCreateMenu(null);
+                            setAdding(k);
+                          }}
+                        >
+                          {creationLabels[k]}
+                        </MenuItem>
+                      ))}
+                  </Menu>
+                </>
               )}
-              {tab === "workflow" &&
-                (ast.state === "stale" || ast.state === "missing") && (
-                  <>
-                    <span className="ast-state">
-                      {ast.source === "optimized"
-                        ? "当前 AST 预览"
-                        : ast.state === "stale"
-                          ? "工作流报告已过期"
-                          : "尚无工作流报告"}
-                    </span>
+              {workflowTab && (
+                <Tooltip describeChild title={editPreview ? "返回手写图" : optimizeBlocked || "优化已保存的 Workflow"}>
+                  <span>
                     <Button
-                      disabled={ast.busy || command.result?.running}
-                      onClick={ast.optimize}
+                      size="small"
+                      variant={editPreview ? "outlined" : "text"}
+                      aria-pressed={tab === "workflow-edit" ? editPreview : undefined}
+                      loading={!!ast.busy}
+                      disabled={!editPreview && !!optimizeBlocked}
+                      onClick={editPreview ? ast.closePreview : ast.optimize}
                     >
-                      AST 优化
+                      优化
                     </Button>
-                  </>
-                )}
+                  </span>
+                </Tooltip>
+              )}
               <Button
                 size="small"
-                disabled={!ns || command.result?.running}
+                disabled={!ns || command.result?.running || ast.busy}
                 startIcon={<Hammer size={15} />}
                 onClick={() => command.start(ns, "compile")}
               >
@@ -549,7 +626,7 @@ function Workbench({
               </Button>
               <Button
                 size="small"
-                disabled={!ns || command.result?.running}
+                disabled={!ns || command.result?.running || ast.busy}
                 startIcon={<Play size={15} />}
                 onClick={() => command.start(ns, "run")}
               >
@@ -586,13 +663,17 @@ function Workbench({
                 {problem}
               </Alert>
             )}
-            {tab === "workflow" &&
+            {reportCanvas &&
               ast.report?.diagnostics.map((d, i) => (
                 <Alert severity="warning" key={i}>
                   {d}
                 </Alert>
               ))}
-            {ns && (tab === "source" || tab === "gened") ? (
+            {ns && tab === "workflow-edit" && !editPreview ? (
+              <WorkflowEditor key={ns} route={route} refresh={revision}
+                blocked={drafts.size ? "请先保存或撤销手写源码草稿。" : command.result?.running || ast.busy ? "命令执行中，结束后可编辑。" : !activeProject?.sdkReady ? "请先构建项目 SDK，再校验并保存。" : ""}
+                saved={(files) => { setNotice("已保存 " + files.join("、")); saved(ns); }} />
+            ) : ns && (tab === "source" || tab === "gened") ? (
               <SourcePanel
                 key={ns + tab}
                 namespace={ns}
@@ -616,7 +697,7 @@ function Workbench({
             ) : view ? (
               <div
                 className={
-                  tab === "workflow"
+                  reportCanvas
                     ? "workflow-workspace"
                     : "console-workspace"
                 }
@@ -627,11 +708,11 @@ function Workbench({
                       ns +
                       tab +
                       revision +
-                      (tab === "workflow" ? ast.version : "")
+                      (reportCanvas ? ast.version : "")
                     }
                     view={view}
                     selected={selected}
-                    selectLinks={tab !== "workflow"}
+                    selectLinks={!reportCanvas}
                     onSelect={select}
                     search={search}
                   />
@@ -644,9 +725,19 @@ function Workbench({
                         <div className="inspect-head">
                           <small>{current.kind}</small>
                           <h2>{current.label}</h2>
-                          {tab === "workflow" && node && (
+                          {reportCanvas && node && (
                             <>
                               <code>AST [{node.path.join(", ")}]</code>
+                              {!!node.branchNames?.length && (
+                                <div>
+                                  所属分支
+                                  {node.branchNames.map((n) => (
+                                    <div key={n}>
+                                      <code>{n}</code>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                               {node.effect && (
                                 <Button
                                   href="#facade"
@@ -754,7 +845,7 @@ function Workbench({
                   ) : tab === "plan" && plan.value ? (
                     "这份快照没有 gen 剧本。"
                   ) : tab === "workflow" && ast.state ? (
-                    "点击 AST 优化预览当前工作流。"
+                    ast.state === "stale" ? "工作流报告已过期" : "尚无工作流报告"
                   ) : (
                     <>
                       <CircularProgress size={20} />
@@ -767,14 +858,44 @@ function Workbench({
               )
             )}
           </section>
-          {adding && facade.value && (
+          {projectMode && (
+            <ProjectDialog
+              key={projectMode}
+              mode={projectMode}
+              active={activeProject}
+              close={() => setProjectMode(undefined)}
+              onProject={(project, name) => {
+                chooseProject(project, name);
+                if (name) enterCreatedNamespace(name);
+              }}
+              onNamespace={(name) => {
+                chooseNamespace(name);
+                command.markSaved(name);
+                enterCreatedNamespace(name);
+              }}
+            />
+          )}
+          {adding === "registration" && facade.value && (
             <RegistrationDialog
               data={facade.value}
-              onClose={() => setAdding(false)}
-              onCreated={(_, name) => {
-                setAdding(false);
+              onClose={() => setAdding(null)}
+              onCreated={(name) => {
+                setAdding(null);
                 setSelected(name);
                 setNotice("注册已保存。");
+                saved(ns);
+              }}
+            />
+          )}
+          {adding && adding !== "registration" && ns && (
+            <AuthoringDialog
+              key={ns + adding}
+              kind={adding}
+              ns={ns}
+              close={() => setAdding(null)}
+              saved={(files) => {
+                setAdding(null);
+                setNotice("已保存 " + files.join("、"));
                 saved(ns);
               }}
             />

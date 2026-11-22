@@ -3,6 +3,7 @@ import { Alert, Button } from "@mui/material";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
 import { type SourceLocation } from "./console-model";
 import { HandlerCode } from "./handler-code";
+import { useEditorHls, type HlsRange, type Position } from "./use-editor-hls";
 
 type Definition = {
   name: string;
@@ -22,6 +23,28 @@ type Module = {
 };
 export type Draft = { text: string; revision: string };
 export type Drafts = Map<string, Draft>;
+
+function textOffset(lines: string[], pos: Position) {
+  return lines.slice(0, pos.line).reduce((offset, value) => offset + value.length + 1, 0) + pos.character;
+}
+
+function offsetAtPointer(box: HTMLTextAreaElement, pre: HTMLPreElement, x: number, y: number) {
+  box.style.pointerEvents = "none";
+  pre.style.pointerEvents = "auto";
+  try {
+    const point = document.caretPositionFromPoint?.(x, y);
+    const fallback = !point && document.caretRangeFromPoint?.(x, y);
+    const node = point?.offsetNode ?? (fallback && fallback.startContainer);
+    if (!node || !pre.contains(node)) return;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(pre);
+    prefix.setEnd(node, point?.offset ?? (fallback ? fallback.startOffset : 0));
+    return prefix.toString().length;
+  } finally {
+    box.style.pointerEvents = "";
+    pre.style.pointerEvents = "";
+  }
+}
 
 export function SourcePanel({
   namespace,
@@ -49,6 +72,8 @@ export function SourcePanel({
   const [filter, setFilter] = useState("");
   const code = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLPreElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [selection, setSelection] = useState<{ file: string; range: HlsRange }>();
   const base = useNamespaceBase();
   const route =
     "/" +
@@ -61,6 +86,19 @@ export function SourcePanel({
   const doc = result.value;
   const key = JSON.stringify([namespace, doc?.file]);
   const draft = generated ? undefined : drafts.get(key);
+  const source = draft?.text ?? doc?.source?.replace(/\r\n?/g, "\n") ?? "";
+  const socketPath = generated ? null : base + "/" + encodeURIComponent(namespace) + "/hls";
+  const hls = useEditorHls(socketPath, doc?.file ?? "", source, (dest) => {
+    if (dest && "file" in dest) {
+      setLine(undefined);
+      setSelection(dest);
+      setFile(dest.file);
+      setMessage("");
+    } else {
+      setMessage(dest ? dest.path + " · L" + dest.line + "\n" + dest.preview : "当前符号没有可定位的项目内定义。");
+    }
+  });
+  useEffect(() => () => clearTimeout(hoverTimer.current), [doc?.file, source]);
   const defs = doc?.definitions ?? [];
   const picked =
     defs.find((d) => d.line === line) ?? defs.find((d) => d.name === symbol);
@@ -87,6 +125,14 @@ export function SourcePanel({
     box.scrollTop = (start - 1) * 21;
     box.focus({ preventScroll: true });
   }, [doc, start, end]);
+  useEffect(() => {
+    const box = code.current;
+    if (!box || !selection || selection.file !== doc?.file) return;
+    const lines = box.value.split("\n");
+    box.setSelectionRange(textOffset(lines, selection.range.start), textOffset(lines, selection.range.end));
+    box.scrollTop = Math.max(0, (selection.range.start.line - 2) * 21);
+    box.focus({ preventScroll: true });
+  }, [doc, selection]);
 
   async function save() {
     if (!draft || !doc?.file || pending) return;
@@ -101,6 +147,7 @@ export function SourcePanel({
         },
         body: JSON.stringify(draft.text),
       });
+      hls.saved();
       onDraft(key);
       onSaved();
       setMessage("业务源码已保存");
@@ -120,7 +167,6 @@ export function SourcePanel({
           : "没有手写 Haskell 模块。"}
       </Alert>
     );
-  const source = draft?.text ?? doc.source ?? "";
   return (
     <div className="source-panel">
       <aside className="file-list">
@@ -131,6 +177,9 @@ export function SourcePanel({
             className={doc.file === f ? "picked" : ""}
             disabled={pending}
             onClick={() => {
+              hls.sync();
+              hls.clearHover();
+              setSelection(undefined);
               setFile(f);
               setLine(undefined);
               setFilter("");
@@ -159,7 +208,7 @@ export function SourcePanel({
               .map((d) => (
                 <button
                   key={d.line + ":" + d.name}
-                  onClick={() => setLine(d.line)}
+                  onClick={() => { setSelection(undefined); setLine(d.line); }}
                   className={picked === d ? "picked" : ""}
                 >
                   {d.name} <small>L{d.line}</small>
@@ -174,6 +223,12 @@ export function SourcePanel({
           <span>
             {generated ? "磁盘产物 · 只读" : draft ? "未保存" : "手写源码"}
           </span>
+          {!generated && <span role="status">{hls.status.label}</span>}
+          {!generated && hls.status.ready && (
+            <Button size="small" onClick={() => hls.query("definition", code.current?.selectionStart ?? 0)}>
+              转到定义 (F12)
+            </Button>
+          )}
           {!generated && (
             <Button size="small" disabled={!draft || pending} onClick={save}>
               {pending ? "保存中…" : "保存"}
@@ -192,6 +247,17 @@ export function SourcePanel({
             </Button>
           )}
         </div>
+        {!generated && hls.status.error && (
+          <div className="source-message hls-status">
+            <details><summary>配置 HLS</summary>
+              <p>{hls.status.error}</p>
+              <p>在 FastAPI 所在机器运行 <code>ghcup install hls</code>，确认 HLS 支持项目的 GHC 版本。
+                {" "}<a href="https://haskell-language-server.readthedocs.io/en/stable/installation.html" target="_blank" rel="noreferrer">安装指南</a>
+              </p>
+            </details>
+            <Button size="small" onClick={hls.retry}>重新连接</Button>
+          </div>
+        )}
         {message && (
           <div role="status" className="source-message">
             {message}
@@ -251,6 +317,23 @@ export function SourcePanel({
             readOnly={generated || pending}
             wrap="off"
             value={source}
+            onKeyDown={(event) => {
+              if (event.key === "F12" && hls.status.ready) {
+                event.preventDefault();
+                hls.query("definition", event.currentTarget.selectionStart);
+              }
+            }}
+            onPointerMove={(event) => {
+              if (!hls.status.ready || event.buttons || event.pointerType === "touch") return;
+              clearTimeout(hoverTimer.current);
+              const { clientX, clientY, currentTarget } = event;
+              hoverTimer.current = setTimeout(() => {
+                const offset = mirror.current && offsetAtPointer(currentTarget, mirror.current, clientX, clientY);
+                if (offset != null) hls.query("hover", offset);
+                else hls.clearHover();
+              }, 350);
+            }}
+            onPointerLeave={() => { clearTimeout(hoverTimer.current); hls.clearHover(); }}
             onScroll={(e) => {
               const { scrollLeft, scrollTop } = e.currentTarget;
               if (mirror.current)
@@ -263,7 +346,18 @@ export function SourcePanel({
               })
             }
           />
+          {hls.hover && <output className="source-hover">{hls.hover}</output>}
         </div>
+        {!!hls.diagnostics.length && (
+          <div className="source-diagnostics" aria-label="HLS 诊断">
+            {hls.diagnostics.map((d, i) => (
+              <button key={i} onClick={() => setSelection({ file: doc.file!, range: d.range })}>
+                <strong>{d.severity === 1 ? "错误" : d.severity === 2 ? "警告" : "提示"} · L{d.range.start.line + 1}</strong>
+                {" "}{d.message}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

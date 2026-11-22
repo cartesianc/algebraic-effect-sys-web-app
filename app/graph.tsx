@@ -16,7 +16,7 @@ import {
   type Edge,
   type EdgeProps,
 } from "@xyflow/react";
-import { ChevronDown, Shield } from "lucide-react";
+import { ChevronDown, Pencil, Shield } from "lucide-react";
 import { styleOf } from "./console-model";
 import {
   cardHeight,
@@ -42,6 +42,7 @@ type CardData = {
   ports: string[];
   facadePorts?: (FacadePort & { type: "source" | "target" })[];
   detail?: string;
+  editing?: boolean;
 };
 type CardNode = Node<CardData, "effect" | "entry">;
 type HangingNode = Node<
@@ -51,13 +52,13 @@ type HangingNode = Node<
 type CanvasNode =
   CardNode | HangingNode | Node<Record<string, never>, "junction">;
 function GraphCard({ data, type }: NodeProps<CardNode>) {
-  const interactive = type === "effect";
+  const interactive = type === "effect" || data.editing;
   const [Icon, color, bg] = styleOf(data.kind);
   return (
     <div
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
-      aria-label={interactive ? data.label : undefined}
+      aria-label={data.editing ? "编辑 " + data.label + " 所在分支" : interactive ? data.label : undefined}
       aria-expanded={interactive ? data.active : undefined}
       onKeyDown={(event) => {
         if (interactive && (event.key === "Enter" || event.key === " ")) {
@@ -120,7 +121,7 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
             {data.label}
           </strong>
         </div>
-        {interactive && <ChevronDown size={13} className="chevron" />}
+        {data.editing ? <Pencil size={13} className="chevron" /> : interactive && <ChevronDown size={13} className="chevron" />}
       </div>
       {data.active && <div className="node-detail">{data.detail}</div>}
     </div>
@@ -274,12 +275,14 @@ export function Graph({
   selected,
   selectLinks,
   onSelect,
+  onEdit,
   search,
 }: {
   view: GraphView;
   selected: string | null;
   selectLinks: boolean;
   onSelect: (id: string) => void;
+  onEdit?: (id: string, anchor: Element) => void;
   search: string;
 }) {
   const { nodes, edges } = useMemo(() => {
@@ -364,7 +367,7 @@ export function Graph({
                     ["requests", "anchor", "select"].includes(link.access ?? "")
                   ? "7 3"
                   : undefined,
-          cursor: selectLinks ? "pointer" : undefined,
+          cursor: selectLinks || onEdit ? "pointer" : undefined,
         },
         markerEnd: { type: MarkerType.ArrowClosed, color },
       };
@@ -394,6 +397,7 @@ export function Graph({
         ariaLabel: item.label,
         data: {
           ...item,
+          editing: !!onEdit,
           active,
           ports: [...ports.get(item.id)!],
           facadePorts: routedPorts,
@@ -410,7 +414,8 @@ export function Graph({
         data: {
           label: "main",
           kind: "Node",
-          caption: "程序入口",
+          caption: onEdit ? "编辑根分支" : "程序入口",
+          editing: !!onEdit,
           ports: [...ports.get("main")!],
         },
         position: view.main,
@@ -453,7 +458,7 @@ export function Graph({
       });
     }
     return { nodes, edges };
-  }, [view, selected, selectLinks, search]);
+  }, [view, selected, selectLinks, search, onEdit]);
   return (
     <ReactFlow<CanvasNode>
       nodes={nodes}
@@ -468,10 +473,14 @@ export function Graph({
       nodesConnectable={false}
       deleteKeyCode={null}
       nodesFocusable={false}
-      onNodeClick={(_, n) => {
-        if (n.type === "effect") onSelect(n.id);
+      onNodeClick={(event, n) => {
+        if (onEdit && (n.type === "effect" || n.type === "entry"))
+          onEdit(n.id, event.currentTarget as Element);
+        else if (n.type === "effect") onSelect(n.id);
       }}
-      onEdgeClick={selectLinks ? (_, edge) => onSelect(edge.target) : undefined}
+      onEdgeClick={onEdit
+        ? (event, edge) => onEdit(String(edge.data?.branchId ?? "main"), event.currentTarget as Element)
+        : selectLinks ? (_, edge) => onSelect(edge.target) : undefined}
       onPaneClick={() => onSelect("")}
     >
       <Background color="#cbd3d9" gap={17} size={1} />

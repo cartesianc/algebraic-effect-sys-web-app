@@ -2,10 +2,12 @@ import { useState } from "react";
 import {
   Alert,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   TextField,
 } from "@mui/material";
 import { FolderInput, FolderPlus, Plus } from "lucide-react";
@@ -19,8 +21,9 @@ export type Project = {
   executable: string;
   sdkReady: boolean;
   sdkTemplate: string;
+  setupError?: string;
 };
-type Mode = "import" | "create" | "namespace";
+export type ProjectMode = "import" | "create" | "namespace";
 const titles = {
   import: "导入已有项目",
   create: "新建项目",
@@ -31,18 +34,17 @@ export function ProjectPanel({
   projects,
   active,
   onProject,
-  onNamespace,
+  openDialog,
   blocked,
   count,
 }: {
   projects: Project[];
   active?: Project;
   onProject: (project: Project) => void;
-  onNamespace: (name: string) => void;
+  openDialog: (mode: ProjectMode) => void;
   blocked: boolean;
   count?: number;
 }) {
-  const [mode, setMode] = useState<Mode>();
   const [building, setBuilding] = useState(false);
   const [buildError, setBuildError] = useState("");
   async function build() {
@@ -85,11 +87,17 @@ export function ProjectPanel({
             </option>
           ))}
         </select>
-        <button disabled={blocked} onClick={() => setMode("import")}>
+        <button
+          disabled={blocked || building}
+          onClick={() => openDialog("import")}
+        >
           <FolderInput size={15} />
           导入已有项目
         </button>
-        <button disabled={blocked} onClick={() => setMode("create")}>
+        <button
+          disabled={blocked || building}
+          onClick={() => openDialog("create")}
+        >
           <FolderPlus size={15} />
           新建项目
         </button>
@@ -100,51 +108,44 @@ export function ProjectPanel({
         </button>
       )}
       {buildError && <Alert severity="error">{buildError}</Alert>}
+      {active?.setupError && (
+        <Alert severity="warning">项目已创建。{active.setupError}</Alert>
+      )}
       <div className="side-label projects">
         命名空间 <em>{count ?? "…"}</em>
         <button
           type="button"
           aria-label="新建命名空间"
           title="新建命名空间"
-          disabled={!active}
-          onClick={() => setMode("namespace")}
+          disabled={!active || blocked || building}
+          onClick={() => openDialog("namespace")}
         >
           <Plus size={16} />
         </button>
       </div>
-      {mode && (
-        <ProjectDialog
-          key={mode}
-          mode={mode}
-          active={active}
-          close={() => setMode(undefined)}
-          onProject={onProject}
-          onNamespace={onNamespace}
-        />
-      )}
     </>
   );
 }
 
-function ProjectDialog({
+export function ProjectDialog({
   mode,
   active,
   close,
   onProject,
   onNamespace,
 }: {
-  mode: Mode;
+  mode: ProjectMode;
   active?: Project;
   close: () => void;
-  onProject: (p: Project) => void;
+  onProject: (p: Project, namespace?: string) => void;
   onNamespace: (n: string) => void;
 }) {
   const [root, setRoot] = useState("");
   const [name, setName] = useState("");
   const [namespace, setNamespace] = useState("");
-  const [sdk, setSdk] = useState(active?.sdkTemplate ?? "");
-  const [folder, setFolder] = useState("");
-  const [sourceDir, setSourceDir] = useState(mode === "create" ? "src" : "");
+  const [installSdk, setInstallSdk] = useState(true);
+  const [sdkPath, setSdkPath] = useState("");
+  const [sourceDir, setSourceDir] = useState("");
   const [picking, setPicking] = useState(false);
   const [executable, setExecutable] = useState("");
   const [busy, setBusy] = useState(false);
@@ -196,45 +197,47 @@ function ProjectDialog({
     setError("");
     try {
       const ns = namespace.trim();
-      if (
-        mode === "create" &&
-        (!folder.trim() ||
-          /[\\/]/.test(folder) ||
-          [".", ".."].includes(folder.trim()))
-      )
-        throw Error("请填写一个文件夹名称。");
       const payload =
-        mode === "namespace"
+        mode === "create"
           ? {
-              namespace: ns,
+              root: root.trim(),
+              ...(ns && { namespace: ns }),
               ...(sourceDir.trim() && { source_dir: sourceDir.trim() }),
+              install_sdk: installSdk,
+              ...(!installSdk &&
+                sdkPath.trim() && { sdk_path: sdkPath.trim() }),
             }
-          : {
-              root:
-                mode === "create"
-                  ? root.trim().replace(/[\\/]+$/, "") + "/" + folder.trim()
-                  : root.trim(),
-              name: name.trim(),
-              ...(executable.trim() && { executable: executable.trim() }),
-              ...(mode === "create" && {
-                sdk_root: sdk.trim(),
+          : mode === "namespace"
+            ? {
                 namespace: ns,
-                source_dir: sourceDir.trim(),
-              }),
-            };
+                ...(sourceDir.trim() && { source_dir: sourceDir.trim() }),
+              }
+            : {
+                root: root.trim(),
+                name: name.trim(),
+                ...(executable.trim() && { executable: executable.trim() }),
+              };
       const url =
         mode === "namespace"
           ? projectsUrl + "/" + active!.id + "/namespaces"
           : mode === "import"
             ? projectsUrl + "/import"
             : projectsUrl;
-      const result = await request<Project>(url, {
+      const options = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      });
-      if (mode === "namespace") onNamespace(ns);
-      else onProject(result);
+      };
+      if (mode === "namespace") {
+        const result = await request<{ namespace: string }>(url, options);
+        onNamespace(result.namespace);
+      } else {
+        const result = await request<Project & { namespace?: string }>(
+          url,
+          options,
+        );
+        onProject(result, result.namespace);
+      }
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -256,7 +259,7 @@ function ProjectDialog({
               <TextField
                 required
                 autoFocus
-                label={mode === "import" ? "已有项目根目录" : "新项目的父目录"}
+                label={mode === "import" ? "已有项目根目录" : "工作区文件夹"}
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
                 slotProps={{
@@ -265,60 +268,73 @@ function ProjectDialog({
                 helperText={
                   mode === "import"
                     ? "选择包含 sdk/ 的项目，工作台将从 main 的导入定位业务模块。"
-                    : undefined
+                    : "在此文件夹创建工作区，已有工作区会复用同一份 SDK。"
                 }
               />
-              {mode === "create" && (
+              {mode === "import" && (
                 <TextField
-                  required
-                  label="新项目文件夹名称"
-                  value={folder}
-                  onChange={(e) => setFolder(e.target.value)}
+                  label="项目名称（可选）"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
                 />
               )}
-              <TextField
-                label="项目名称（可选）"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
             </>
           )}
-          {mode === "create" && (
-            <TextField
-              required
-              label="SDK 模板根目录"
-              value={sdk}
-              slotProps={{ input: { endAdornment: browseButton(sdk, setSdk) } }}
-              onChange={(e) => setSdk(e.target.value)}
-            />
-          )}
           {mode !== "import" && (
             <TextField
-              label={
-                mode === "create" ? "业务源码目录" : "业务源码目录（可选）"
-              }
-              required={mode === "create"}
-              value={sourceDir}
-              onChange={(e) => setSourceDir(e.target.value)}
-              helperText={
-                mode === "create"
-                  ? "相对于项目根目录，例如 src 或 app/business。"
-                  : "留空时沿用现有入口的源码目录。"
-              }
-            />
-          )}
-          {mode !== "import" && (
-            <TextField
-              required
+              required={mode === "namespace"}
               autoFocus={mode === "namespace"}
-              label={mode === "create" ? "首个命名空间" : "命名空间名称"}
-              placeholder="MyApp"
+              label={mode === "create" ? "命名空间（可选）" : "命名空间名称"}
+              placeholder="Orders.Billing"
               value={namespace}
               onChange={(e) => setNamespace(e.target.value)}
-              helperText="支持 Orders.Billing 等 Haskell 模块名"
+              helperText={
+                mode === "create"
+                  ? "留空时从文件夹名生成，无法生成时使用 App。"
+                  : "在当前工作区创建，与已有命名空间共享 SDK。"
+              }
             />
           )}
-          {mode !== "namespace" && (
+          {mode !== "import" && (
+            <details>
+              <summary>
+                {mode === "create" ? "SDK 与源码目录" : "源码目录"}
+              </summary>
+              <div className="project-fields project-options">
+                {mode === "create" && (
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={installSdk}
+                        onChange={(e) => setInstallSdk(e.target.checked)}
+                      />
+                    }
+                    label="缺少 sdk/ 时解压并构建 SDK（压缩包保存在项目内）"
+                  />
+                )}
+                {mode === "create" && !installSdk && (
+                  <TextField
+                    label="已有 SDK 路径（可选）"
+                    value={sdkPath}
+                    onChange={(e) => setSdkPath(e.target.value)}
+                    slotProps={{
+                      input: {
+                        endAdornment: browseButton(sdkPath, setSdkPath),
+                      },
+                    }}
+                    helperText="可选择已有 SDK 复制到项目。留空时保留压缩包，稍后从侧栏构建。"
+                  />
+                )}
+                <TextField
+                  label="业务源码目录（可选）"
+                  value={sourceDir}
+                  onChange={(e) => setSourceDir(e.target.value)}
+                  helperText="新工作区默认使用 src，已有工作区沿用原目录。"
+                />
+              </div>
+            </details>
+          )}
+          {mode === "import" && (
             <TextField
               label="effect-codegen 路径（可选）"
               value={executable}
@@ -332,11 +348,7 @@ function ProjectDialog({
                 },
               }}
               onChange={(e) => setExecutable(e.target.value)}
-              helperText={
-                mode === "import"
-                  ? "留空时自动查找现有工具，也可以稍后构建"
-                  : "优先复用 SDK 工具，缺少工具时在新项目构建"
-              }
+              helperText="留空时自动查找现有工具，也可以稍后构建"
             />
           )}
           {error && <Alert severity="error">{error}</Alert>}

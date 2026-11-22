@@ -14,7 +14,7 @@ import {
   MenuItem,
   TextField,
 } from "@mui/material";
-import { declaredHandlers, type Facade, type Snapshot } from "./console-model";
+import { declaredHandlers, type Facade } from "./console-model";
 import { useNamespaceBase } from "./workspace-api";
 
 const roles = {
@@ -66,13 +66,16 @@ export function RegistrationDialog({
 }: {
   data: Facade;
   onClose: () => void;
-  onCreated: (snapshot: Snapshot, name: string) => void;
+  onCreated: (name: string) => void;
 }) {
   const base = useNamespaceBase();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("Excu");
   const [input, setInput] = useState("Root");
   const [bindings, setBindings] = useState<Record<string, string>>({});
+  const [methods, setMethods] = useState<
+    Record<string, { name: string; body: string }>
+  >({});
   const [assetType, setAssetType] = useState("String");
   const [contract, setContract] = useState("");
   const [requireAsset, setRequireAsset] = useState(true);
@@ -134,7 +137,28 @@ export function RegistrationDialog({
     event.preventDefault();
     if (busy || duplicate || !name.trim()) return;
     const typing: Record<string, unknown> = { kind };
-    for (const role of roles[kind]) typing[role] = bindings[role] || null;
+    const newHandlers: Record<string, string> = Object.create(null);
+    for (const role of roles[kind]) {
+      if (bindings[role] !== "+") {
+        typing[role] = bindings[role] || null;
+        continue;
+      }
+      const method = methods[role];
+      const id = method?.name.trim();
+      if (
+        !id ||
+        !method.body.trim() ||
+        handlers.includes(id) ||
+        (id in newHandlers && newHandlers[id] !== method.body)
+      ) {
+        setFailure(
+          "请为每个新 Handler 填写独立的方法名和实现。已有方法可从列表选择。",
+        );
+        return;
+      }
+      typing[role] = id;
+      newHandlers[id] = method.body;
+    }
     if (kind === "Context")
       Object.assign(typing, {
         asset: { type: assetType.trim(), contract: contract.trim() },
@@ -161,15 +185,21 @@ export function RegistrationDialog({
     setBusy(true);
     setFailure("");
     try {
+      const registration = { schemaVersion: 1, effect };
+      const creatingMethods = Object.keys(newHandlers).length > 0;
       const response = await fetch(
-        `${base}/${encodeURIComponent(data.namespace)}/registrations`,
+        `${base}/${encodeURIComponent(data.namespace)}/${creatingMethods ? "authoring" : "registrations"}`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "If-Match": `"${data.revision}"`,
           },
-          body: JSON.stringify({ schemaVersion: 1, effect }),
+          body: JSON.stringify(
+            creatingMethods
+              ? { kind: "registration", registration, handlers: newHandlers }
+              : registration,
+          ),
         },
       );
       if (!response.ok) {
@@ -180,7 +210,7 @@ export function RegistrationDialog({
             : `保存失败（HTTP ${response.status}）`,
         );
       }
-      onCreated(await response.json(), effect.name);
+      onCreated(effect.name);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "保存失败，请重试。");
     } finally {
@@ -238,6 +268,7 @@ export function RegistrationDialog({
                 change={(v) => {
                   setKind(v as Kind);
                   setBindings({});
+                  setMethods({});
                   setFailure("");
                 }}
               />
@@ -265,14 +296,70 @@ export function RegistrationDialog({
                   value={bindings[role] || ""}
                   options={[
                     { value: "", label: "未绑定" },
+                    { value: "+", label: "＋ 新建 Handler…" },
                     ...choices(handlers),
                   ]}
-                  change={(value) =>
-                    setBindings({ ...bindings, [role]: value })
-                  }
+                  change={(value) => {
+                    setBindings({ ...bindings, [role]: value });
+                    if (value === "+" && !methods[role]) {
+                      const body =
+                        kind === "Stream"
+                          ? "streamEnd"
+                          : kind === "Error"
+                            ? "pure ()"
+                            : kind === "Context"
+                              ? assetType === "String"
+                                ? 'pure ""'
+                                : assetType === "[String]"
+                                  ? "pure []"
+                                  : ""
+                              : "rawoutput []";
+                      const suffix = name.trim();
+                      const suggested =
+                        role === "handler"
+                          ? suffix.charAt(0).toLowerCase() + suffix.slice(1)
+                          : role + suffix;
+                      setMethods({
+                        ...methods,
+                        [role]: { name: suggested, body },
+                      });
+                    }
+                  }}
                 />
               ))}
             </div>
+            {roles[kind]
+              .filter((role) => bindings[role] === "+")
+              .map((role) => (
+                <div className="registration-form" key={role}>
+                  <TextField
+                    size="small"
+                    required
+                    label={role + " · 新方法名"}
+                    value={methods[role]?.name ?? ""}
+                    onChange={(e) =>
+                      setMethods({
+                        ...methods,
+                        [role]: { ...methods[role], name: e.target.value },
+                      })
+                    }
+                  />
+                  <TextField
+                    size="small"
+                    required
+                    multiline
+                    minRows={2}
+                    label={role + " · Haskell 方法体"}
+                    value={methods[role]?.body ?? ""}
+                    onChange={(e) =>
+                      setMethods({
+                        ...methods,
+                        [role]: { ...methods[role], body: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+              ))}
             {kind === "Context" && (
               <>
                 <div className="form-row">

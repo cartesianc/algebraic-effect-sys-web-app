@@ -37,6 +37,7 @@ export type Workflow = {
   kind: "Node" | "Chain" | "Parallel" | "Alternative" | "Lifelong";
   effect?: string;
   selector?: string;
+  branchNames?: string[];
   hanging?: { hook: string; target: string }[];
   children: Workflow[];
 };

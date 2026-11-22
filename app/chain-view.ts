@@ -50,6 +50,7 @@ export type GraphLink = {
     labelY: number;
   };
   relation?: Exclude<Workflow["kind"], "Node">;
+  branchId?: string;
   shared?: boolean;
   production?: boolean;
   inChain?: boolean;
@@ -76,6 +77,7 @@ export function assetId(contract: string) {
 export function workflowView(
   root: Workflow,
   selected: string | null = null,
+  preserveBranches = false,
 ): GraphView {
   const items: GraphItem[] = [],
     links: GraphLink[] = [];
@@ -129,6 +131,7 @@ export function workflowView(
       if (
         branch.kind === "Chain" &&
         child.kind === "Chain" &&
+        !preserveBranches &&
         !child.hanging?.length
       ) {
         // A nested sequence continues on the same wire. Keep the leaves' original paths.
@@ -259,11 +262,12 @@ export function workflowView(
             from: exit,
             to: ends.entry,
             relation,
+            branchId: id,
             type: "straight",
           });
         exit = ends.exit;
       } else if (across) {
-        links.push({ from: id, to: ends.entry, relation, type: "fork" });
+        links.push({ from: id, to: ends.entry, relation, branchId: id, type: "fork" });
         if (children.length === 1) exit = ends.exit;
       }
     }
@@ -279,6 +283,7 @@ export function workflowView(
           from: id,
           to: scope,
           relation,
+          branchId: id,
           brace: {
             left: x + layout.left,
             right: x + layout.right,
@@ -292,7 +297,7 @@ export function workflowView(
         scopeLabels.push({ id, x: x + (left + layout.right) / 2, y: titleTop });
         junctionY = (top + bottom) / 2;
         junctions.push({ id: scope, x: x + scopeRight, y: junctionY });
-        links.push({ from: id, to: scope, relation, brace: { top, bottom } });
+        links.push({ from: id, to: scope, relation, branchId: id, brace: { top, bottom } });
       }
     }
     if (relation !== "Chain" || children.length === 1)
