@@ -5,6 +5,9 @@ export const cardHeight = 60;
 export const expandedCardHeight = 85;
 export const scopeBraceDepth = 11;
 export const scopeTitleHeight = 18;
+export const hangingWidth = 172;
+const hangingGap = 14;
+const hangingRowHeight = 44;
 
 export type GraphItem = {
   muted?: boolean;
@@ -56,6 +59,13 @@ export type GraphView = {
   links: GraphLink[];
   main?: { x: number; y: number };
   scopeLabels?: { id: string; x: number; y: number }[];
+  hanging?: {
+    id: string;
+    x: number;
+    y: number;
+    height: number;
+    mounts: NonNullable<Workflow["hanging"]>;
+  }[];
   junctions?: { id: string; x: number; y: number }[];
 };
 
@@ -71,6 +81,7 @@ export function workflowView(
     links: GraphLink[] = [];
   const junctions: NonNullable<GraphView["junctions"]> = [];
   const scopeLabels: NonNullable<GraphView["scopeLabels"]> = [];
+  const hanging: NonNullable<GraphView["hanging"]> = [];
   const gap = 40;
   const scopePadding = 16;
   const scopeBraceTopInset = 13; // 4px below the centre of the 18px title line.
@@ -115,7 +126,11 @@ export function workflowView(
     for (const child of branch.children) {
       const layout = measure(child, branch.kind);
       if (!layout) continue;
-      if (branch.kind === "Chain" && child.kind === "Chain") {
+      if (
+        branch.kind === "Chain" &&
+        child.kind === "Chain" &&
+        !child.hanging?.length
+      ) {
         // A nested sequence continues on the same wire. Keep the leaves' original paths.
         for (const step of layout.children) box.children.push(step);
       } else {
@@ -132,10 +147,10 @@ export function workflowView(
       if (across || scope) {
         child.x = cursor - child.left;
         if (scope) child.y = -child.top;
-        cursor = child.x + child.right + gap;
+        cursor = child.x + outerRight(child) + gap;
       } else {
         child.y = cursor - child.top;
-        cursor = child.y + child.bottom + gap;
+        cursor = child.y + outerBottom(child) + gap;
       }
     }
     let dx = 0,
@@ -156,9 +171,9 @@ export function workflowView(
       child.x += dx;
       child.y += dy;
       box.left = Math.min(box.left, child.x + child.left);
-      box.right = Math.max(box.right, child.x + child.right);
+      box.right = Math.max(box.right, child.x + outerRight(child));
       box.top = Math.min(box.top, child.y + child.top);
-      box.bottom = Math.max(box.bottom, child.y + child.bottom);
+      box.bottom = Math.max(box.bottom, child.y + outerBottom(child));
     }
     if (scope) {
       if (!box.scopeBelow) box.top -= scopeBraceTopInset + scopePadding;
@@ -166,12 +181,44 @@ export function workflowView(
     }
     return box;
   }
+  // Reserve the annotation beside its own subtree before laying out siblings.
+  function outerRight(box: Layout) {
+    return (
+      box.right + (box.branch.hanging?.length ? hangingGap + hangingWidth : 0)
+    );
+  }
+  function outerBottom(box: Layout) {
+    return Math.max(
+      box.bottom,
+      box.top + (box.branch.hanging?.length ?? 0) * hangingRowHeight,
+    );
+  }
   function place(
     layout: Layout,
     x: number,
     y: number,
     continues: boolean,
   ): { entry: string; exit: string; bottom: number } {
+    const ends = placeBody(layout, x, y, continues);
+    const mounts = layout.branch.hanging;
+    if (mounts?.length) {
+      const top = y + layout.top;
+      const height = Math.max(
+        ends.bottom - top,
+        mounts.length * hangingRowHeight,
+      );
+      hanging.push({
+        id: "hanging:" + JSON.stringify(layout.branch.path),
+        x: x + layout.right + hangingGap,
+        y: top,
+        height,
+        mounts,
+      });
+      ends.bottom = top + height;
+    }
+    return ends;
+  }
+  function placeBody(layout: Layout, x: number, y: number, continues: boolean) {
     const { branch, children } = layout;
     const id = JSON.stringify(branch.path);
     const relation = branch.kind;
@@ -264,5 +311,5 @@ export function workflowView(
       type: "straight",
     });
   }
-  return { items, links, junctions, main, scopeLabels };
+  return { items, links, junctions, main, scopeLabels, hanging };
 }

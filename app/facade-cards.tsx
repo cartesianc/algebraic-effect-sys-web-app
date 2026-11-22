@@ -135,7 +135,7 @@ export function FacadeCards({
       ),
     );
   return (
-    <section className="facade-cards" aria-label="Facade 注册卡片">
+    <section className="facade-cards" aria-label="业务编辑注册卡片">
       {cards.map((c) => {
         const [Icon, color, background] = styleOf(c.kind);
         const effect = effects.get(c.id)!;

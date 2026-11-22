@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Tooltip } from "@mui/material";
 import {
   ReactFlow,
@@ -15,15 +15,14 @@ import {
   type NodeProps,
   type Edge,
   type EdgeProps,
-  type ReactFlowInstance,
-  type Viewport,
 } from "@xyflow/react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Shield } from "lucide-react";
 import { styleOf } from "./console-model";
 import {
   cardHeight,
   cardWidth,
   expandedCardHeight,
+  hangingWidth,
   scopeBraceDepth,
   scopeTitleHeight,
   type FacadePort,
@@ -45,7 +44,12 @@ type CardData = {
   detail?: string;
 };
 type CardNode = Node<CardData, "effect" | "entry">;
-type CanvasNode = CardNode | Node<Record<string, never>, "junction">;
+type HangingNode = Node<
+  Pick<NonNullable<GraphView["hanging"]>[number], "mounts">,
+  "hanging"
+>;
+type CanvasNode =
+  CardNode | HangingNode | Node<Record<string, never>, "junction">;
 function GraphCard({ data, type }: NodeProps<CardNode>) {
   const interactive = type === "effect";
   const [Icon, color, bg] = styleOf(data.kind);
@@ -130,7 +134,29 @@ function Junction() {
     </>
   );
 }
-const nodeTypes = { effect: GraphCard, entry: GraphCard, junction: Junction };
+function HangingLabel({ data }: NodeProps<HangingNode>) {
+  return (
+    <div className="workflow-hanging">
+      {data.mounts.map(({ hook, target }, i) => (
+        <div
+          className="workflow-mount"
+          key={i}
+          title={`Middleware ${hook} 挂载于 ${target}`}
+        >
+          <Shield size={14} aria-hidden="true" />
+          <strong>{hook}</strong>
+          <small>挂载于 {target.split(".").at(-1)}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+const nodeTypes = {
+  effect: GraphCard,
+  entry: GraphCard,
+  junction: Junction,
+  hanging: HangingLabel,
+};
 function scopeBrace(
   x: number,
   y: number,
@@ -245,38 +271,17 @@ const edgeTypes = { workflow: WorkflowEdge, facade: FacadeEdge };
 
 export function Graph({
   view,
-  producer,
   selected,
   selectLinks,
   onSelect,
   search,
 }: {
   view: GraphView;
-  producer: string[];
   selected: string | null;
   selectLinks: boolean;
   onSelect: (id: string) => void;
   search: string;
 }) {
-  const flow = useRef<ReactFlowInstance<CanvasNode, Edge> | null>(null);
-  const overview = useRef<Viewport | null>(null);
-  useEffect(() => {
-    const map = flow.current;
-    if (!map) return;
-    if (producer.length) {
-      overview.current ??= map.getViewport();
-      const frame = requestAnimationFrame(() => {
-        void map.fitView({
-          nodes: producer.map((id) => ({ id })),
-          padding: 0.22,
-          maxZoom: 1.1,
-        });
-      });
-      return () => cancelAnimationFrame(frame);
-    }
-    if (overview.current) void map.setViewport(overview.current);
-    overview.current = null;
-  }, [producer]);
   const { nodes, edges } = useMemo(() => {
     const ports = new Map(
       view.items.map((item) => [item.id, new Set<string>()]),
@@ -367,18 +372,31 @@ export function Graph({
     const needle = search.trim().toLowerCase();
     const nodes: CanvasNode[] = view.items.map((item) => {
       const active = item.id === selected;
+      const height = active ? expandedCardHeight : cardHeight;
+      const routedPorts = facadePorts.get(item.id)!;
       return {
         id: item.id,
         type: "effect",
         position: { x: item.x, y: item.y },
         width: cardWidth,
-        height: active ? expandedCardHeight : cardHeight,
+        height,
+        ...(routedPorts.length > 0 && {
+          handles: routedPorts.map(({ id, type, side, offset }) => ({
+            id,
+            type,
+            position: side === "top" ? Position.Top : Position.Bottom,
+            x: offset - 3,
+            y: (side === "top" ? 0 : height) - 3,
+            width: 6,
+            height: 6,
+          })),
+        }),
         ariaLabel: item.label,
         data: {
           ...item,
           active,
           ports: [...ports.get(item.id)!],
-          facadePorts: facadePorts.get(item.id),
+          facadePorts: routedPorts,
           dim:
             item.muted ||
             (!!needle && !item.label.toLowerCase().includes(needle)),
@@ -404,6 +422,21 @@ export function Graph({
         focusable: false,
       });
     }
+    for (const { id, x, y, height, mounts } of view.hanging ?? []) {
+      nodes.push({
+        id,
+        type: "hanging",
+        position: { x, y },
+        width: hangingWidth,
+        height,
+        data: { mounts },
+        selectable: false,
+        focusable: false,
+        ariaLabel: mounts
+          .map(({ hook, target }) => `${hook} 挂载于 ${target}`)
+          .join("；"),
+      });
+    }
     for (const join of view.junctions ?? []) {
       nodes.push({
         id: join.id,
@@ -423,9 +456,6 @@ export function Graph({
   }, [view, selected, selectLinks, search]);
   return (
     <ReactFlow<CanvasNode>
-      onInit={(instance) => {
-        flow.current = instance;
-      }}
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}

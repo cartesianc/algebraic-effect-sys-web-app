@@ -21,13 +21,16 @@ type ReportNode = {
 type Source = { file: string; md5: string | null };
 type Report = {
   workflow: ReportNode;
+  hanging?: {
+    hooks: string[];
+    targets: { name: string; paths: number[][] }[];
+  }[];
   diagnostics: string[];
   sources: Source[];
 };
 // current: LF-normalized MD5 of every handwritten module in the namespace now.
 type Generated = { current?: Record<string, string> } & (
-  | { state: "missing" }
-  | { state: "fresh" | "stale"; report: Report }
+  { state: "missing" } | { state: "fresh" | "stale"; report: Report }
 );
 
 // A report still describes the source when every file it read is unchanged
@@ -44,25 +47,34 @@ function matches(report: Report, current?: Record<string, string>) {
 // previews are reflected without a manual refresh.
 const pollInterval = 3000;
 
-export function fromReport(root: ReportNode, snapshot?: Workflow): Workflow {
+export function fromReport(report: Report, snapshot?: Workflow): Workflow {
+  const mounts = new Map<string, NonNullable<Workflow["hanging"]>>();
+  for (const { hooks, targets } of report.hanging ?? []) {
+    for (const { name, paths } of targets) {
+      for (const key of new Set(paths.map((path) => JSON.stringify(path)))) {
+        const labels = mounts.get(key) ?? [];
+        for (const hook of hooks) labels.push({ hook, target: name });
+        if (labels.length) mounts.set(key, labels);
+      }
+    }
+  }
   const selectors = new Map(
     (snapshot ? flatten(snapshot) : [])
       .filter((n) => n.kind === "Alternative" && n.selector)
       .map((n) => [JSON.stringify(n.path), n.selector]),
   );
   function convert(node: ReportNode): Workflow {
+    const key = JSON.stringify(node.path);
     return {
       kind: kinds[node.kind],
       path: node.path,
       effect: node.effect,
-      selector:
-        node.kind === "alternative"
-          ? selectors.get(JSON.stringify(node.path))
-          : undefined,
+      selector: node.kind === "alternative" ? selectors.get(key) : undefined,
+      hanging: mounts.get(key),
       children: node.children.map(convert),
     };
   }
-  return convert(root);
+  return convert(report.workflow);
 }
 
 async function read<T>(
@@ -105,8 +117,7 @@ export function useWorkflowReport(namespace: string, revision: string) {
     optimizing.current = false;
     let polling = false;
     function check(first: boolean) {
-      if (polling || (!first && document.visibilityState !== "visible"))
-        return;
+      if (polling || (!first && document.visibilityState !== "visible")) return;
       polling = true;
       read<Generated>(url, "GET", c.signal)
         .then((generated) => {
@@ -162,12 +173,12 @@ export function useWorkflowReport(namespace: string, revision: string) {
     optimizing.current = true;
     const update = (change: { optimized?: Report; error?: string }) =>
       setResult((prev) =>
-        prev?.request === request
-          ? { ...prev, ...change, busy: false }
-          : prev,
+        prev?.request === request ? { ...prev, ...change, busy: false } : prev,
       );
     setResult((prev) =>
-      prev?.request === request ? { ...prev, busy: true, error: undefined } : prev,
+      prev?.request === request
+        ? { ...prev, busy: true, error: undefined }
+        : prev,
     );
     try {
       const { report } = await read<{ report: Report }>(

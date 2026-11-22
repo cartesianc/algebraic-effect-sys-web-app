@@ -1,6 +1,7 @@
 import {
   declaredHandlers,
   type ConsumerChain,
+  type FacadeAsset,
   type FacadeGraph,
   type Snapshot,
 } from "./console-model";
@@ -49,20 +50,39 @@ function levels(ids: string[], parents: Map<string, string[]>) {
 
 export function facadeGraph(
   graph: FacadeGraph,
-  producer: string[] = [],
+  selected: string,
+  asset?: FacadeAsset,
 ): GraphView {
+  const producing = new Set(asset?.producerChain);
+  const visible = new Set(
+    graph.cards
+      .filter(
+        (c) =>
+          c.category !== "effect" ||
+          !c.productionOnly ||
+          producing.has(c.id) ||
+          c.id === selected,
+      )
+      .map((c) => c.id),
+  );
+  const demands = graph.edges.filter(
+    (e) => e.access !== "input" && (e.from === asset?.id || e.to === selected),
+  );
+  // A producer may itself demand the open asset. Show that endpoint without opening its own asset.
+  for (const edge of demands) visible.add(edge.to);
+  const inputs = graph.edges.filter(
+    (e) => e.access === "input" && visible.has(e.from) && visible.has(e.to),
+  );
   const parents = new Map<string, string[]>();
-  for (const edge of graph.edges) {
-    if (edge.access === "input") parents.set(edge.to, [edge.from]);
-  }
+  for (const edge of inputs) parents.set(edge.to, [edge.from]);
+  const cards = graph.cards.filter((c) => visible.has(c.id));
   const rows = levels(
-    graph.cards.filter((c) => c.category !== "asset").map((c) => c.id),
+    cards.filter((c) => c.category !== "asset").map((c) => c.id),
     parents,
   );
   const assetRow = 1 + Math.max(0, ...rows.values());
-  const producing = new Set(producer);
   const lanes = new Map<number, number>();
-  const items = graph.cards.map((c) => {
+  const items = cards.map((c) => {
     const row = c.category === "asset" ? assetRow : rows.get(c.id)!;
     const lane = lanes.get(row) ?? 0;
     lanes.set(row, lane + 1);
@@ -78,11 +98,22 @@ export function facadeGraph(
       production: producing.has(c.id),
     };
   });
-  const links: GraphLink[] = graph.edges.map((edge) => ({
+  const links: GraphLink[] = [...inputs, ...demands].map((edge) => ({
     ...edge,
     label: edge.access === "input" ? undefined : edge.access,
-    production: producing.has(edge.from) && producing.has(edge.to),
+    production:
+      edge.access === "input" &&
+      producing.has(edge.from) &&
+      producing.has(edge.to),
   }));
+  const provider = asset?.producerChain.at(-1);
+  if (asset && provider)
+    links.push({
+      from: provider,
+      to: asset.id,
+      label: "产出",
+      production: true,
+    });
   return routeFacade(items, links);
 }
 
@@ -156,38 +187,38 @@ export function consumerAncestors(chains: ConsumerChain[], selected: string) {
   return seen;
 }
 
+// A Workflow effect is the exit of its own generated consumer chain.
+export function consumerLayers(chains: ConsumerChain[], exit: string) {
+  const upstream = consumerAncestors(chains, exit);
+  const nodes = chains.filter((c) => upstream.has(c.effect));
+  const inputs = new Map(
+    nodes.map((c) => [c.effect, c.parents.map((p) => p.effect)]),
+  );
+  const depths = levels([...inputs.keys()], inputs);
+  const layers: ConsumerChain[][] = [];
+  for (const node of nodes) {
+    (layers[depths.get(node.effect)!] ??= []).push(node);
+  }
+  return layers;
+}
+
 // A nested branch supplies a step of its outer branch. Keep that relation scoped to its SDK entry.
 export function expandPlanAsset(chains: ConsumerChain[], asset: PlanAsset) {
   const branches: { owner: string; branch: Branch }[] = [];
-  const focus = new Set([assetId(asset.name)]);
   for (const c of chains) {
     const visible = new Set<Branch>();
     function visit(b: Branch) {
       if (visible.has(b)) return;
       visible.add(b);
       if (!b.session) {
-        if (b.anchor) focus.add(b.anchor);
-        b.steps.forEach((step) => focus.add(step));
         for (const inner of c.branches)
           if (inner.feeds && b.steps.includes(inner.feeds)) visit(inner);
       }
-      focus.add(assetId(b.asset));
-      focus.add(b.feeds ?? c.effect);
       branches.push({ owner: c.effect, branch: b });
     }
     for (const b of c.branches) if (b.asset === asset.name) visit(b);
   }
-  asset.uses.forEach((u) => focus.add(u.reader));
-  if (
-    asset.production &&
-    !branches.some(
-      ({ branch }) => branch.asset === asset.name && !branch.session,
-    )
-  ) {
-    if (asset.production.anchor) focus.add(asset.production.anchor);
-    asset.production.steps.forEach((step) => focus.add(step));
-  }
-  return { asset, branches, focus: [...focus] };
+  return { asset, branches };
 }
 
 export function planGraph(
@@ -361,17 +392,35 @@ export function planGraph(
 export function scriptSteps(data: Snapshot, method: string) {
   const bindings = new Map(data.bindings.map((b) => [b.method, b]));
   if (data.source === "prototype") {
-    const calls = bindings.get(method)?.reachable ?? [
-      method,
-      ...data.references
-        .filter((r) => r.caller === method)
-        .map((r) => r.callee),
-    ];
-    return [...new Set(calls)].map((id) => ({
+    const reaches = bindings.get(method)?.reachable;
+    const methods = new Set([method, ...(reaches ?? [])]);
+    const calls = new Map<string, string[]>();
+    for (const { caller, callee } of data.references) {
+      const outgoing = calls.get(caller) ?? [];
+      outgoing.push(callee);
+      calls.set(caller, outgoing);
+    }
+    const callers = new Map<string, Set<string>>();
+    // Some methods have no chain definition. Follow their explicit calls instead.
+    for (const caller of methods) {
+      for (const callee of calls.get(caller) ?? []) {
+        if (!reaches) methods.add(callee);
+        if (!methods.has(callee)) continue;
+        const incoming = callers.get(callee) ?? new Set<string>();
+        incoming.add(caller);
+        callers.set(callee, incoming);
+      }
+    }
+    return [...methods].map((id) => ({
       effect: bindings.get(id)?.effect ?? id,
       method: id,
       handler: bindings.get(id)?.handler ?? undefined,
-      via: id === method ? "入口" : "可达方法",
+      via:
+        id === method
+          ? "入口方法"
+          : callers.has(id)
+            ? `由 ${[...callers.get(id)!].join("、")} 调用`
+            : `参与 ${method} 的处理`,
     }));
   }
   const seen = new Set<string>();
@@ -397,6 +446,6 @@ export function scriptSteps(data: Snapshot, method: string) {
       handler: via === "session" ? undefined : (b?.handler ?? undefined),
     });
   }
-  visit(method, "入口");
+  visit(method, "入口方法");
   return steps;
 }

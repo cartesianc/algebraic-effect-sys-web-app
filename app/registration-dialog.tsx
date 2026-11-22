@@ -216,7 +216,7 @@ export function RegistrationDialog({
       aria-labelledby="register-title"
     >
       <form onSubmit={submit}>
-        <DialogTitle id="register-title">添加 Facade 注册声明</DialogTitle>
+        <DialogTitle id="register-title">添加注册声明</DialogTitle>
         <DialogContent dividers>
           <div className="registration-form">
             <div className="form-row">

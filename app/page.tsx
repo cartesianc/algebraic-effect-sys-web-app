@@ -7,11 +7,12 @@ import {
   CircularProgress,
   IconButton,
   ThemeProvider,
+  Tooltip,
   createTheme,
 } from "@mui/material";
 import {
-  Braces,
   ChevronRight,
+  CircleQuestionMark,
   Code2,
   FileCode2,
   FolderCode,
@@ -20,9 +21,10 @@ import {
   Plus,
   RefreshCw,
   Terminal,
-  X,
 } from "lucide-react";
 import { Graph } from "./graph";
+import { GraphInspector } from "./graph-inspector";
+import { MethodCards } from "./effect-detail-card";
 import { HandlerCode } from "./handler-code";
 import { DeclarationDetails, FacadeCards } from "./facade-cards";
 import { AssetPanel, PlanAssetPanel } from "./asset-panel";
@@ -33,17 +35,18 @@ import {
   facadeGraph,
   planAssets,
   planGraph,
-  scriptSteps,
 } from "./workbench-graph";
 import { CommandOutput, useCommand } from "./command-panel";
 import { RegistrationDialog } from "./registration-dialog";
 import {
   flatten,
   type Facade,
+  type FacadeAsset,
   type Snapshot,
   type SourceLocation,
 } from "./console-model";
 import { fromReport, useWorkflowReport } from "./workflow-report";
+import { WorkflowConsumer } from "./workflow-consumer";
 import { SourcePanel, type Draft, type Drafts } from "./source-panel";
 import {
   NamespaceBase,
@@ -59,7 +62,6 @@ const theme = createTheme({
     fontFamily: "Inter, 'Segoe UI', 'Microsoft YaHei', sans-serif",
   },
 });
-const empty: string[] = [];
 const tabs = {
   facade: "手写声明图",
   cards: "注册卡片",
@@ -224,11 +226,15 @@ function Workbench({
   );
   const ast = useWorkflowReport(tab === "workflow" ? ns : "", String(revision));
   const tree = useMemo(
-    () => ast.report && fromReport(ast.report.workflow),
+    () => ast.report && fromReport(ast.report),
     [ast.report],
   );
   const selectedCard = facade.value?.graph?.cards.find(
     (c) => c.id === selected,
+  );
+  const declaration = facade.value?.graph;
+  const openDeclarationAsset = declaration?.cards.find(
+    (c): c is FacadeAsset => c.category === "asset" && c.id === openAsset,
   );
   const assets = useMemo(
     () => (plan.value ? planAssets(plan.value) : []),
@@ -244,30 +250,35 @@ function Workbench({
       ? expandPlanAsset(plan.value.chains, asset)
       : null;
   }, [plan.value, assets, openAsset]);
-  const producer =
-    tab === "plan"
-      ? (expanded?.focus ?? empty)
-      : selectedCard?.category === "asset"
-        ? selectedCard.producerChain
-        : empty;
   const view = useMemo(() => {
-    if (tab === "facade" && facade.value?.graph)
-      return facadeGraph(facade.value.graph, producer);
+    if (tab === "facade" && declaration)
+      return facadeGraph(declaration, selected, openDeclarationAsset);
     if (tab === "plan" && plan.value?.chains)
       return planGraph(plan.value, ancestors, expanded);
     if (tab === "workflow" && tree) return workflowView(tree, selected);
     return null;
   }, [
     tab,
-    facade.value,
-    producer,
+    declaration,
+    openDeclarationAsset,
     plan.value,
     selected,
     ancestors,
     expanded,
     tree,
   ]);
-  const command = useCommand(() => setRevision((r) => r + 1));
+  const searchableNodes = tab === "facade" ? declaration?.cards : view?.items;
+  const command = useCommand(editing ? "" : ns, revision, () =>
+    setRevision((r) => r + 1),
+  );
+  function saved(namespace: string) {
+    command.markSaved(namespace);
+    setRevision((r) => r + 1);
+  }
+  const autoCompile =
+    !editing && command.result?.namespace === ns && command.result.automatic
+      ? command.result
+      : null;
   const current = view?.items.find((n) => n.id === selected);
   const reg = (facade.value ?? plan.value)?.registrations.find(
     (r) => r.effect.name === selected,
@@ -275,8 +286,6 @@ function Workbench({
   const bindings =
     plan.value?.bindings.filter((b) => b.effect === selected) ?? [];
   const entry = bindings.find((b) => b.method === method) ?? bindings[0];
-  const steps =
-    entry && plan.value ? scriptSteps(plan.value, entry.method) : [];
   const node =
     tree && flatten(tree).find((n) => JSON.stringify(n.path) === selected);
   const problem =
@@ -293,6 +302,9 @@ function Workbench({
       if (!id || id === "console")
         history.replaceState(history.state, "", "#plan");
       setOpenAsset(null);
+      setSelected((previous) =>
+        previous.startsWith("asset:") ? "" : previous,
+      );
       setAdding(false);
       setSearch("");
       setNotice("");
@@ -318,16 +330,24 @@ function Workbench({
       return next;
     });
   }
-  function openSource(name: string) {
-    setSymbol(name);
-  }
-  function select(id: string) {
+  function select(id: string, toggle = true) {
+    if (tab === "facade" && id.startsWith("asset:")) {
+      const next = toggle && openAsset === id ? "" : id;
+      setOpenAsset(next || null);
+      setSelected(next);
+      setMethod("");
+      return;
+    }
     if (tab === "plan" && id.startsWith("asset:")) {
       toggleAsset(id.slice(6));
       return;
     }
-    if (!id) setOpenAsset(null);
-    setSelected(id === selected ? "" : id);
+    if (
+      !id ||
+      (tab === "facade" && !openDeclarationAsset?.producerChain.includes(id))
+    )
+      setOpenAsset(null);
+    setSelected(toggle && id === selected ? "" : id);
     setMethod("");
   }
   function toggleAsset(name: string) {
@@ -345,30 +365,38 @@ function Workbench({
           </div>
           <div className="side-label">工作台</div>
           <nav>
-            {[
-              {
-                id: facadeTabs[0],
-                title: "Facade 编译端",
-                Icon: Code2,
-                active: editing,
-              },
-              {
-                id: reviewTabs[0],
-                title: "Gen 审阅端",
-                Icon: FileCode2,
-                active: !editing,
-              },
-            ].map(({ id, title, Icon, active }) => (
-              <a
-                key={id}
-                href={"#" + id}
-                className={active ? "chosen" : ""}
-                aria-current={active ? "page" : undefined}
-              >
-                <Icon size={17} />
-                {title}
+            <a
+              href="#facade"
+              className={editing ? "chosen" : undefined}
+              aria-current={editing ? "page" : undefined}
+            >
+              <Code2 size={17} /> 业务编辑
+            </a>
+            <div className={editing ? "analysis-nav" : "analysis-nav chosen"}>
+              <a href="#plan" aria-current={editing ? undefined : "page"}>
+                <FileCode2 size={17} /> 业务分析
               </a>
-            ))}
+              <Tooltip
+                describeChild
+                enterTouchDelay={0}
+                leaveTouchDelay={3000}
+                title={
+                  autoCompile?.running
+                    ? "正在自动编译已保存的业务代码…"
+                    : autoCompile?.failed
+                      ? "自动编译未完成，可在顶栏打开输出查看原因。"
+                      : "进入业务分析时，会自动编译编辑区已保存的改动。"
+                }
+              >
+                <button
+                  type="button"
+                  className="analysis-help"
+                  aria-label="业务分析自动编译说明"
+                >
+                  <CircleQuestionMark size={16} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            </div>
           </nav>
           <ProjectPanel
             count={list?.length}
@@ -383,7 +411,7 @@ function Workbench({
               setSourceTarget(undefined);
               setNotice("已创建命名空间 " + name);
               location.hash = "facade";
-              setRevision((r) => r + 1);
+              saved(name);
             }}
           />
           <div className="names">
@@ -408,9 +436,10 @@ function Workbench({
               </button>
             ))}
           </div>
-          <div className="side-foot">
-            <Braces size={17} /> Haskell EDSL
-          </div>
+          <footer className="side-foot">
+            支持静态分析的代数效应 EDSL
+            <br />以 GHC 为编译后端
+          </footer>
         </aside>
         <main>
           <header className="topbar">
@@ -420,7 +449,7 @@ function Workbench({
               <ChevronRight size={14} />
               <b>{ns || "选择命名空间"}</b>
               <ChevronRight size={14} />
-              {editing ? "Facade" : "Gened"}
+              {editing ? "业务编辑" : "业务分析"}
             </div>
             <nav className="view-tabs" aria-label="视图">
               {(editing ? facadeTabs : reviewTabs).map((k) => (
@@ -466,15 +495,18 @@ function Workbench({
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    const n = view?.items.find(
+                    const n = searchableNodes?.find(
                       (n) => n.label === e.target.value,
                     );
-                    if (n) setSelected(n.id);
+                    if (n) {
+                      if (tab === "facade") select(n.id, false);
+                      else setSelected(n.id);
+                    }
                   }}
                 />
               )}
               <datalist id="node-names">
-                {view?.items.map((n) => (
+                {searchableNodes?.map((n) => (
                   <option key={n.id} value={n.label} />
                 ))}
               </datalist>
@@ -570,7 +602,7 @@ function Workbench({
                 target={tab === "source" ? sourceTarget : undefined}
                 drafts={drafts}
                 onDraft={updateDraft}
-                onSaved={() => setRevision((r) => r + 1)}
+                onSaved={() => saved(ns)}
               />
             ) : tab === "cards" && facade.value?.graph ? (
               <FacadeCards
@@ -598,110 +630,100 @@ function Workbench({
                       (tab === "workflow" ? ast.version : "")
                     }
                     view={view}
-                    producer={producer}
                     selected={selected}
                     selectLinks={tab !== "workflow"}
                     onSelect={select}
                     search={search}
                   />
-                  {current && current.kind !== "Asset" && (
-                    <aside className="inspector">
-                      <div className="panel-bar">
-                        <strong>{tabs[tab]}</strong>
-                        <IconButton
-                          aria-label="关闭详情"
-                          onClick={() => setSelected("")}
-                        >
-                          <X size={16} />
-                        </IconButton>
-                      </div>
-                      <div className="inspect-head">
-                        <small>{current.kind}</small>
-                        <h2>{current.label}</h2>
-                        {tab === "workflow" && node && (
-                          <>
-                            <code>AST [{node.path.join(", ")}]</code>
-                            {node.effect && (
-                              <Button
-                                href="#facade"
-                                onClick={() => setSelected(node.effect!)}
-                              >
-                                查看声明
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                      {reg &&
-                        selectedCard?.category === "effect" &&
-                        facade.value?.graph && (
-                          <DeclarationDetails
-                            card={selectedCard}
-                            effect={reg}
-                            graph={facade.value.graph}
-                            openFile={setSourceTarget}
-                          />
-                        )}
-                      {tab === "plan" && plan.value && (
-                        <div className="inspect-group">
-                          <h3>gen 剧本</h3>
-                          <small>
-                            {new Date(plan.value.analyzedAt).toLocaleString()} ·
-                            Generated/Prototype.hs
-                          </small>
-                          {bindings.length > 1 && (
-                            <select
-                              aria-label="选择入口方法"
-                              value={entry.method}
-                              onChange={(e) => setMethod(e.target.value)}
-                            >
-                              {bindings.map((b) => (
-                                <option key={b.method}>{b.method}</option>
-                              ))}
-                            </select>
-                          )}
-                          <ol className="script-steps">
-                            {steps.map((s, i) => (
-                              <li key={i}>
-                                <small>
-                                  {s.via} · {s.effect}
-                                </small>
-                                {s.method ? (
-                                  <a
-                                    href="#gened"
-                                    onClick={() => openSource(s.method)}
-                                  >
-                                    {s.method}
-                                  </a>
-                                ) : (
-                                  <span>会话交付</span>
-                                )}
-                                {s.handler && <code>{s.handler}</code>}
-                              </li>
-                            ))}
-                          </ol>
-                          {entry?.shape && (
-                            <details>
-                              <summary>生成的方法结构</summary>
-                              <pre>{entry.shape}</pre>
-                            </details>
-                          )}
-                          {!!entry?.source && (
-                            <details>
-                              <summary>Handler 实现</summary>
-                              <pre>
-                                <HandlerCode source={entry.source} />
-                              </pre>
-                            </details>
+                  <GraphInspector
+                    title={tabs[tab]}
+                    close={() => setSelected("")}
+                  >
+                    {current && current.kind !== "Asset" && (
+                      <>
+                        <div className="inspect-head">
+                          <small>{current.kind}</small>
+                          <h2>{current.label}</h2>
+                          {tab === "workflow" && node && (
+                            <>
+                              <code>AST [{node.path.join(", ")}]</code>
+                              {node.effect && (
+                                <Button
+                                  href="#facade"
+                                  onClick={() => setSelected(node.effect!)}
+                                >
+                                  查看声明
+                                </Button>
+                              )}
+                            </>
                           )}
                         </div>
-                      )}
-                    </aside>
-                  )}
+                        {tab === "workflow" && node?.effect && (
+                          <WorkflowConsumer
+                            route={route}
+                            effect={node.effect}
+                            revision={revision + planRevision}
+                          />
+                        )}
+                        {reg &&
+                          selectedCard?.category === "effect" &&
+                          facade.value?.graph && (
+                            <DeclarationDetails
+                              card={selectedCard}
+                              effect={reg}
+                              graph={facade.value.graph}
+                              openFile={setSourceTarget}
+                            />
+                          )}
+                        {tab === "plan" && plan.value && (
+                          <div className="inspect-group">
+                            <h3>方法调用关系</h3>
+                            <small>
+                              {new Date(plan.value.analyzedAt).toLocaleString()}{" "}
+                              · Generated/Prototype.hs
+                            </small>
+                            {bindings.length > 1 && (
+                              <select
+                                aria-label="选择入口方法"
+                                value={entry.method}
+                                onChange={(e) => setMethod(e.target.value)}
+                              >
+                                {bindings.map((b) => (
+                                  <option key={b.method}>{b.method}</option>
+                                ))}
+                              </select>
+                            )}
+                            {entry && (
+                              <MethodCards
+                                data={plan.value}
+                                entry={entry.method}
+                                openSource={setSymbol}
+                              />
+                            )}
+                            {entry?.shape && (
+                              <details>
+                                <summary>生成的方法结构</summary>
+                                <pre>{entry.shape}</pre>
+                              </details>
+                            )}
+                            {!!entry?.source && (
+                              <details>
+                                <summary>Handler 实现</summary>
+                                <pre>
+                                  <HandlerCode source={entry.source} />
+                                </pre>
+                              </details>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </GraphInspector>
                 </div>
                 {tab === "facade" && facade.value?.graph && (
                   <AssetPanel
                     graph={facade.value.graph}
+                    expanded={openAsset}
                     selected={selected}
                     select={select}
                   />
@@ -753,7 +775,7 @@ function Workbench({
                 setAdding(false);
                 setSelected(name);
                 setNotice("注册已保存。");
-                setRevision((r) => r + 1);
+                saved(ns);
               }}
             />
           )}

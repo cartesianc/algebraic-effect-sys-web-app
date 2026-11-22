@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronDown, Square, Terminal } from "lucide-react";
 import { Button, IconButton } from "@mui/material";
 import { useNamespaceBase } from "./workspace-api";
@@ -12,6 +12,8 @@ type Result = {
   status: string;
   text: string;
   running: boolean;
+  automatic: boolean;
+  failed?: boolean;
 };
 type CommandEvent =
   | { type: "stage" | "output" | "error"; text: string }
@@ -20,11 +22,22 @@ type CommandEvent =
 const limit = 256 * 1024;
 const actionName = { compile: "编译", run: "执行" };
 
-export function useCommand(onCompiled: (namespace: string) => void) {
+export function useCommand(
+  analysisNamespace: string,
+  revision: number,
+  onCompiled: (namespace: string) => void,
+) {
   const base = useNamespaceBase();
   const [result, setResult] = useState<Result | null>(null);
   const [open, setOpen] = useState(false);
   const current = useRef<AbortController | null>(null);
+  const attempted = useRef<string | null>(null);
+  function editKey(namespace: string) {
+    return `agedDonkey.pendingCompile:${base}/${namespace}`;
+  }
+  function markSaved(namespace: string) {
+    localStorage.setItem(editKey(namespace), crypto.randomUUID());
+  }
   useEffect(
     () => () => {
       current.current?.abort();
@@ -33,13 +46,27 @@ export function useCommand(onCompiled: (namespace: string) => void) {
     [],
   );
 
-  async function start(namespace: string, action: Action) {
+  async function start(namespace: string, action: Action, automatic = false) {
     if (current.current) return;
+    const key = editKey(namespace);
+    const version = localStorage.getItem(key);
     const controller = new AbortController();
     current.current = controller;
-    setOpen(true);
-    setResult({ namespace, action, status: "准备中", text: "", running: true });
-    function update(text: string, status?: string, finished = false) {
+    setOpen(!automatic);
+    setResult({
+      namespace,
+      action,
+      automatic,
+      status: "准备中",
+      text: "",
+      running: true,
+    });
+    function update(
+      text: string,
+      status?: string,
+      finished = false,
+      failed = false,
+    ) {
       if (current.current !== controller) return;
       setResult(
         (prev) =>
@@ -48,6 +75,7 @@ export function useCommand(onCompiled: (namespace: string) => void) {
             text: (prev.text + text).slice(-limit),
             status: status ?? prev.status,
             running: !finished,
+            failed,
           },
       );
     }
@@ -77,31 +105,56 @@ export function useCommand(onCompiled: (namespace: string) => void) {
         for (const line of lines) {
           if (!line.trim()) continue;
           const event: CommandEvent = JSON.parse(line);
-          if (event.type === "compiled") onCompiled(namespace);
+          if (event.type === "compiled" && current.current === controller) {
+            if (version && localStorage.getItem(key) === version)
+              localStorage.removeItem(key);
+            onCompiled(namespace);
+          }
           if (event.type === "stage")
             update(`\n[ ${event.text} ]\n`, event.text + "中");
           if (event.type === "output") update(event.text);
           if (event.type === "error") throw new Error(event.text);
           if (event.type === "exit") {
-            update("", `已退出 · ${event.code}`, true);
+            update("", `已退出 · ${event.code}`, true, event.code !== 0);
             finished = true;
           }
         }
       }
       reader.releaseLock();
     } catch (error) {
-      if (controller.signal.aborted) update("", "已停止", true);
+      if (controller.signal.aborted) update("", "已停止", true, true);
       else
         update(
           "\n" + (error instanceof Error ? error.message : String(error)),
           "出错",
+          true,
           true,
         );
     } finally {
       if (current.current === controller) current.current = null;
     }
   }
-  return { result, open, setOpen, start, stop: () => current.current?.abort() };
+  const compileSaved = useEffectEvent(() => {
+    const version =
+      analysisNamespace && localStorage.getItem(editKey(analysisNamespace));
+    if (!version) {
+      attempted.current = null;
+    } else if (version !== attempted.current && !current.current) {
+      attempted.current = version;
+      void start(analysisNamespace, "compile", true);
+    }
+  });
+  useEffect(() => {
+    compileSaved();
+  }, [analysisNamespace, revision, result?.running]);
+  return {
+    result,
+    open,
+    setOpen,
+    start,
+    markSaved,
+    stop: () => current.current?.abort(),
+  };
 }
 
 export function CommandOutput({

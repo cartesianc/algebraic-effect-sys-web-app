@@ -37,6 +37,7 @@ export type Workflow = {
   kind: "Node" | "Chain" | "Parallel" | "Alternative" | "Lifelong";
   effect?: string;
   selector?: string;
+  hanging?: { hook: string; target: string }[];
   children: Workflow[];
 };
 export type EntryStep = {
@@ -106,12 +107,17 @@ export type SourceLocation = {
 };
 export type RegistrationCard = {
   category: "effect";
+  productionOnly?: boolean;
   id: string;
   label: string;
   kind: string;
   bindings: { role: string; name: string }[];
   location?: SourceLocation;
 };
+export type FacadeAsset = Extract<
+  FacadeGraph["cards"][number],
+  { category: "asset" }
+>;
 export type FacadeGraph = {
   cards: (
     | RegistrationCard

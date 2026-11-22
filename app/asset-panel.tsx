@@ -88,10 +88,12 @@ export function PlanAssetPanel({
 export function AssetPanel({
   graph,
   selected,
+  expanded,
   select,
 }: {
   graph: FacadeGraph;
   selected: string;
+  expanded: string | null;
   select: (id: string) => void;
 }) {
   const assets = graph.cards.filter((c) => c.category === "asset");
@@ -105,7 +107,7 @@ export function AssetPanel({
       <div className="asset-list">
         {assets.map((asset) => {
           const id = asset.id,
-            open = selected === id;
+            open = expanded === id;
           const uses = graph.edges.filter((e) => e.from === id);
           const modes = uses.filter((e) => e.to === selected);
           return (

@@ -103,7 +103,7 @@ export function SourcePanel({
       });
       onDraft(key);
       onSaved();
-      setMessage("已保存到 Facade");
+      setMessage("业务源码已保存");
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -124,7 +124,7 @@ export function SourcePanel({
   return (
     <div className="source-panel">
       <aside className="file-list">
-        <h3>{generated ? "Generated 模块" : "Facade 模块"}</h3>
+        <h3>{generated ? "Generated 模块" : "业务源码模块"}</h3>
         {doc.files.map((f) => (
           <button
             key={f}
@@ -246,7 +246,7 @@ export function SourcePanel({
           </pre>
           <textarea
             ref={code}
-            aria-label={generated ? "生成源码" : "编辑 Facade 源码"}
+            aria-label={generated ? "生成源码" : "编辑业务源码"}
             spellCheck={false}
             readOnly={generated || pending}
             wrap="off"
