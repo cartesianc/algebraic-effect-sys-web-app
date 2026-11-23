@@ -21,6 +21,7 @@ export type GraphItem = {
   shared?: boolean;
   production?: boolean;
   inChain?: boolean;
+  assetSelected?: boolean;
 };
 export type FacadePort = {
   id: string;

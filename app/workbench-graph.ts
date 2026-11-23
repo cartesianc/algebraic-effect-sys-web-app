@@ -203,7 +203,7 @@ export function consumerLayers(chains: ConsumerChain[], exit: string) {
 }
 
 // A nested branch supplies a step of its outer branch. Keep that relation scoped to its SDK entry.
-function planBranches(chains: ConsumerChain[], assets: Set<string>) {
+function planBranches(chains: ConsumerChain[], asset: string) {
   const branches: { owner: string; branch: Branch }[] = [];
   for (const c of chains) {
     const visible = new Set<Branch>();
@@ -216,7 +216,7 @@ function planBranches(chains: ConsumerChain[], assets: Set<string>) {
       }
       branches.push({ owner: c.effect, branch: b });
     }
-    for (const b of c.branches) if (assets.has(b.asset)) visit(b);
+    for (const b of c.branches) if (b.asset === asset) visit(b);
   }
   return branches;
 }
@@ -328,14 +328,7 @@ export function planGraph(
     }
     return { column, y };
   }
-  const branches = planBranches(chains, new Set(expanded.map((asset) => asset.name)));
-  const invoked = new Set(branches.filter(({ branch }) => !branch.session).map(({ branch }) => branch.asset));
-  for (const asset of expanded) {
-    if (asset.production && !invoked.has(asset.name)) {
-      production(asset.name, asset.production.anchor, asset.production.steps, asset.uses[0]?.owner ?? "Root");
-    }
-  }
-  for (const { owner, branch: b } of branches) {
+  function showBranch(owner: string, b: Branch) {
     const { column, y } = production(
       b.asset,
       b.session ? null : b.anchor,
@@ -357,7 +350,14 @@ export function planGraph(
       true,
     );
   }
+  const selectedAssets = new Set(expanded.map((asset) => assetId(asset.name)));
+  // Place each selected path in click order, so adding a path leaves existing cards in place.
   for (const asset of expanded) {
+    const branches = planBranches(chains, asset.name);
+    if (asset.production && !branches.some(({ branch }) => branch.asset === asset.name && !branch.session)) {
+      production(asset.name, asset.production.anchor, asset.production.steps, asset.uses[0]?.owner ?? "Root");
+    }
+    for (const { owner, branch } of branches) showBranch(owner, branch);
     const id = assetId(asset.name);
     for (const u of asset.uses) {
       if (deliveries.has(JSON.stringify([asset.name, u.reader, u.access])))
@@ -381,6 +381,7 @@ export function planGraph(
   return {
     items: [...cards.values()].map((item) => ({
       ...item,
+      ...(item.id.startsWith("asset:") && { assetSelected: selectedAssets.has(item.id) }),
       muted: !!focused.size && !focused.has(item.id),
     })),
     links: [...edges].map(([key, link]) => ({

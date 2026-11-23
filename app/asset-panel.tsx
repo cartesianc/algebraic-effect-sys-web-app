@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Box, Check, Layers3 } from "lucide-react";
+import { Box, Layers3 } from "lucide-react";
 import { type FacadeGraph } from "./console-model";
 import { type PlanAsset } from "./workbench-graph";
 import { useEffectName } from "./node-aliases";
@@ -30,24 +30,32 @@ function AssetButton({ id, name, representation, modes, open, pressed, onClick }
   name: string;
   representation?: string | null;
   modes: string[];
-  open: boolean;
+  open?: boolean;
   pressed?: boolean;
   onClick: () => void;
 }) {
   const nameFor = useEffectName();
+  const buttonClass = `asset-toggle${modes.length ? " demanded" : ""}`;
+  const caption = (
+    <span className="asset-name">
+      <strong title={name}>{nameFor(id)}</strong>
+      {representation && <small>{representation}</small>}
+      {!!modes.length && (
+        <span className="access-modes">
+          {[...new Set(modes)].map((mode) => <span key={mode}>{mode}</span>)}
+        </span>
+      )}
+    </span>
+  );
+  if (pressed !== undefined) return (
+    <label className={buttonClass}>
+      <input type="checkbox" checked={pressed} onChange={onClick} />
+      {caption}
+    </label>
+  );
   return (
-    <button type="button" className={`asset-toggle${modes.length ? " demanded" : ""}`}
-      aria-expanded={open} aria-pressed={pressed} onClick={onClick}>
-      {pressed ? <Check size={16} aria-hidden="true" /> : <Box size={16} aria-hidden="true" />}
-      <span className="asset-name">
-        <strong title={name}>{nameFor(id)}</strong>
-        {representation && <small>{representation}</small>}
-        {!!modes.length && (
-          <span className="access-modes">
-            {[...new Set(modes)].map((mode) => <span key={mode}>{mode}</span>)}
-          </span>
-        )}
-      </span>
+    <button type="button" className={buttonClass} aria-expanded={open} onClick={onClick}>
+      <Box size={16} aria-hidden="true" />{caption}
     </button>
   );
 }
@@ -60,27 +68,27 @@ export function PlanAssetPanel({ namespace, assets, ancestors, expanded, toggle 
   toggle: (asset: string) => void;
 }) {
   const nameFor = useEffectName();
-  const active = expanded.at(-1);
   const included = new Set(expanded.map((asset) => asset.name));
   return (
-    <AssetBar label="生成图资产" count={assets.length} details={active && <>
-      <NodeMetadata namespace={namespace} name={assetId(active.name)} />
-      <div>
-        {active.continuous && <p>由会话交付</p>}
+    <AssetBar label="生成图资产" count={assets.length} details={expanded.length > 0 && expanded.map((asset) => (
+      <section className="plan-asset-detail" key={asset.name}>
+        <h3 title={asset.name}>{nameFor(assetId(asset.name))}</h3>
+        <NodeMetadata namespace={namespace} name={assetId(asset.name)} />
+        {asset.continuous && <p>由会话交付</p>}
         <dl>
-          {[...new Set(active.uses.map((use) => use.access))].map((access) => (
+          {[...new Set(asset.uses.map((use) => use.access))].map((access) => (
             <div key={access}>
               <dt>{access}</dt>
-              <dd>{[...new Set(active.uses.filter((use) => use.access === access)
+              <dd>{[...new Set(asset.uses.filter((use) => use.access === access)
                 .map((use) => use.reader))].map(nameFor).join("、")}</dd>
             </div>
           ))}
         </dl>
-      </div>
-    </>}>
+      </section>
+    ))}>
       {assets.map((asset) => (
         <AssetButton key={asset.name} id={assetId(asset.name)} name={asset.name}
-          representation={asset.representation} open={asset === active} pressed={included.has(asset.name)}
+          representation={asset.representation} pressed={included.has(asset.name)}
           modes={asset.uses.filter((use) => ancestors.has(use.owner)).map((use) => use.access)}
           onClick={() => toggle(asset.name)} />
       ))}

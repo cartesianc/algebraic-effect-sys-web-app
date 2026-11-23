@@ -733,6 +733,7 @@ function Workbench({
                     view={view}
                     selected={selected}
                     selectLinks={!reportCanvas}
+                    selectedAssetCount={tab === "plan" ? expanded.length : 0}
                     onSelect={select}
                     search={search}
                   />

@@ -506,8 +506,24 @@ main {
   border-color: #76a4c4;
   box-shadow: inset 3px 0 #39749e;
 }
+.asset-toggle input[type="checkbox"] {
+  accent-color: var(--green);
+  flex: none;
+}
+label.asset-toggle { cursor: pointer; }
+.locate-asset-paths {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--green);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 .asset-toggle[aria-expanded="true"],
-.asset-toggle[aria-pressed="true"] {
+.asset-toggle:has(input:checked),
+.graph-card[aria-pressed="true"] {
   outline: 2px solid var(--green);
   outline-offset: -2px;
 }
@@ -564,10 +580,13 @@ main {
   padding: 12px 14px;
   border-top: 1px solid var(--line);
 }
-.production > .inspect-group {
+.production > .inspect-group,
+.plan-asset-detail > .inspect-group {
   padding: 0;
   border: 0;
 }
+.plan-asset-detail { min-width: 0; }
+.plan-asset-detail dl { margin-top: 8px; }
 .production h3 {
   font-size: 11px;
   color: var(--muted);

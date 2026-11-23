@@ -9,7 +9,9 @@ import {
   Controls,
   Handle,
   MarkerType,
+  Panel,
   Position,
+  useReactFlow,
   ViewportPortal,
   type Node,
   type NodeProps,
@@ -43,6 +45,7 @@ type CardData = {
   shared?: boolean;
   production?: boolean;
   inChain?: boolean;
+  assetSelected?: boolean;
   ports: string[];
   facadePorts?: (FacadePort & { type: "source" | "target" })[];
   detail?: string;
@@ -63,7 +66,8 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
       aria-label={data.editing ? "编辑 " + data.label + " 所在分支" : interactive ? data.label : undefined}
-      aria-expanded={interactive ? data.active : undefined}
+      aria-expanded={interactive && data.assetSelected === undefined ? data.active : undefined}
+      aria-pressed={data.assetSelected}
       onKeyDown={(event) => {
         if (interactive && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
@@ -282,6 +286,25 @@ const initialFit = {
   maxZoom: 1.1 * initialFitRatio,
 } as const;
 
+function LocateAssetPaths({ count, links }: { count: number; links: GraphLink[] }) {
+  const { fitView } = useReactFlow();
+  function locate() {
+    const nodes = new Set<string>();
+    for (const link of links) {
+      if (link.production || link.shared || link.lateral) {
+        nodes.add(link.from);
+        nodes.add(link.to);
+      }
+    }
+    if (nodes.size) void fitView({ ...initialFit, nodes: [...nodes].map((id) => ({ id })) });
+  }
+  return (
+    <Panel position="top-left">
+      <button type="button" className="locate-asset-paths" onClick={locate}>定位所选资产路径（{count}）</button>
+    </Panel>
+  );
+}
+
 export function Graph({
   view,
   selected,
@@ -289,6 +312,7 @@ export function Graph({
   onSelect,
   onEdit,
   search,
+  selectedAssetCount = 0,
 }: {
   view: GraphView;
   selected: string | null;
@@ -296,6 +320,7 @@ export function Graph({
   onSelect: (id: string) => void;
   onEdit?: (id: string, anchor: Element) => void;
   search: string;
+  selectedAssetCount?: number;
 }) {
   const nameFor = useEffectName();
   const { nodes, edges } = useMemo(() => {
@@ -505,6 +530,7 @@ export function Graph({
       onPaneClick={() => onSelect("")}
     >
       <Background color="#cbd3d9" gap={17} size={1} />
+      {selectedAssetCount > 0 && <LocateAssetPaths count={selectedAssetCount} links={view.links} />}
       <ViewportPortal>
         {view.scopeLabels?.map(({ id, x, y }) => (
           <span
