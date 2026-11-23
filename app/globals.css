@@ -506,7 +506,8 @@ main {
   border-color: #76a4c4;
   box-shadow: inset 3px 0 #39749e;
 }
-.asset-toggle[aria-expanded="true"] {
+.asset-toggle[aria-expanded="true"],
+.asset-toggle[aria-pressed="true"] {
   outline: 2px solid var(--green);
   outline-offset: -2px;
 }
@@ -938,10 +939,11 @@ pre,
 .inspect-group:last-child {
   border: 0;
 }
-.inspector :where(.translation-alias, .translation-description) {
+.inspector .translation-alias {
   font-size: 14px;
 }
 .translation-description {
+  font-size: 14px;
   margin-top: 4px;
   line-height: 1.5;
   overflow-wrap: anywhere;

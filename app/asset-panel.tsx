@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Box, Layers3 } from "lucide-react";
+import { Box, Check, Layers3 } from "lucide-react";
 import { type FacadeGraph } from "./console-model";
 import { type PlanAsset } from "./workbench-graph";
 import { useEffectName } from "./node-aliases";
@@ -25,19 +25,20 @@ function AssetBar({ label, count, children, details }: {
   );
 }
 
-function AssetButton({ id, name, representation, modes, open, onClick }: {
+function AssetButton({ id, name, representation, modes, open, pressed, onClick }: {
   id: string;
   name: string;
   representation?: string | null;
   modes: string[];
   open: boolean;
+  pressed?: boolean;
   onClick: () => void;
 }) {
   const nameFor = useEffectName();
   return (
     <button type="button" className={`asset-toggle${modes.length ? " demanded" : ""}`}
-      aria-expanded={open} onClick={onClick}>
-      <Box size={16} aria-hidden="true" />
+      aria-expanded={open} aria-pressed={pressed} onClick={onClick}>
+      {pressed ? <Check size={16} aria-hidden="true" /> : <Box size={16} aria-hidden="true" />}
       <span className="asset-name">
         <strong title={name}>{nameFor(id)}</strong>
         {representation && <small>{representation}</small>}
@@ -55,11 +56,12 @@ export function PlanAssetPanel({ namespace, assets, ancestors, expanded, toggle 
   namespace: string;
   assets: PlanAsset[];
   ancestors: Set<string>;
-  expanded: string | null;
+  expanded: PlanAsset[];
   toggle: (asset: string) => void;
 }) {
   const nameFor = useEffectName();
-  const active = assets.find((asset) => asset.name === expanded);
+  const active = expanded.at(-1);
+  const included = new Set(expanded.map((asset) => asset.name));
   return (
     <AssetBar label="生成图资产" count={assets.length} details={active && <>
       <NodeMetadata namespace={namespace} name={assetId(active.name)} />
@@ -78,7 +80,7 @@ export function PlanAssetPanel({ namespace, assets, ancestors, expanded, toggle 
     </>}>
       {assets.map((asset) => (
         <AssetButton key={asset.name} id={assetId(asset.name)} name={asset.name}
-          representation={asset.representation} open={asset === active}
+          representation={asset.representation} open={asset === active} pressed={included.has(asset.name)}
           modes={asset.uses.filter((use) => ancestors.has(use.owner)).map((use) => use.access)}
           onClick={() => toggle(asset.name)} />
       ))}

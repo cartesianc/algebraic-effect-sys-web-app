@@ -203,7 +203,7 @@ export function consumerLayers(chains: ConsumerChain[], exit: string) {
 }
 
 // A nested branch supplies a step of its outer branch. Keep that relation scoped to its SDK entry.
-export function expandPlanAsset(chains: ConsumerChain[], asset: PlanAsset) {
+function planBranches(chains: ConsumerChain[], assets: Set<string>) {
   const branches: { owner: string; branch: Branch }[] = [];
   for (const c of chains) {
     const visible = new Set<Branch>();
@@ -216,15 +216,15 @@ export function expandPlanAsset(chains: ConsumerChain[], asset: PlanAsset) {
       }
       branches.push({ owner: c.effect, branch: b });
     }
-    for (const b of c.branches) if (b.asset === asset.name) visit(b);
+    for (const b of c.branches) if (assets.has(b.asset)) visit(b);
   }
-  return { asset, branches };
+  return branches;
 }
 
 export function planGraph(
   data: Snapshot,
   ancestors: Set<string>,
-  expanded: ReturnType<typeof expandPlanAsset> | null,
+  expanded: PlanAsset[],
 ): GraphView {
   const chains = data.chains ?? [];
   const effects = new Map(
@@ -284,8 +284,13 @@ export function planGraph(
   const sideStart = Math.max(1, ...widths.values()) * 270;
   const occupied = new Set<number>();
   const deliveries = new Set<string>();
+  function nextRow(y: number) {
+    while (occupied.has(y)) y += 110;
+    return y;
+  }
   function sideCard(id: string, column: number, y: number) {
     if (!cards.has(id)) {
+      occupied.add(y);
       const kind = effects.get(id)?.typing.kind ?? "Asset";
       cards.set(id, {
         ...card(id, kind, sideStart + column * 240, y),
@@ -301,10 +306,11 @@ export function planGraph(
     owner: string,
   ) {
     const anchor = from && cards.get(from);
-    if (anchor) anchor.shared = true;
-    let y = cards.get(from ?? owner)?.y ?? 0;
-    while (occupied.has(y)) y += 110;
-    occupied.add(y);
+    if (anchor) {
+      anchor.shared = true;
+      if (ancestors.size) focused.add(anchor.id);
+    }
+    const y = nextRow(cards.get(from ?? owner)?.y ?? 0);
     let column = 0;
     for (const id of [...steps, assetId(asset)]) {
       if (from && cards.has(from))
@@ -313,27 +319,23 @@ export function planGraph(
           1 + Math.floor((cards.get(from)!.x - sideStart) / 240),
         );
       sideCard(id, column, y);
-      if (from) edge({ from, to: id, production: true, lateral: true }, true);
+      if (from) {
+        const input = edges.get(JSON.stringify([from, id, "input", undefined]));
+        edge(input ? { ...input, shared: true } : { from, to: id, production: true, lateral: true }, true);
+      }
       from = id;
       column++;
     }
     return { column, y };
   }
-  if (
-    expanded?.asset.production &&
-    !expanded.branches.some(
-      ({ branch }) => branch.asset === expanded.asset.name && !branch.session,
-    )
-  ) {
-    const { asset } = expanded;
-    production(
-      asset.name,
-      expanded.asset.production.anchor,
-      expanded.asset.production.steps,
-      asset.uses[0]?.owner ?? "Root",
-    );
+  const branches = planBranches(chains, new Set(expanded.map((asset) => asset.name)));
+  const invoked = new Set(branches.filter(({ branch }) => !branch.session).map(({ branch }) => branch.asset));
+  for (const asset of expanded) {
+    if (asset.production && !invoked.has(asset.name)) {
+      production(asset.name, asset.production.anchor, asset.production.steps, asset.uses[0]?.owner ?? "Root");
+    }
   }
-  for (const { owner, branch: b } of expanded?.branches ?? []) {
+  for (const { owner, branch: b } of branches) {
     const { column, y } = production(
       b.asset,
       b.session ? null : b.anchor,
@@ -355,14 +357,13 @@ export function planGraph(
       true,
     );
   }
-  if (expanded) {
-    const asset = expanded.asset;
+  for (const asset of expanded) {
     const id = assetId(asset.name);
     for (const u of asset.uses) {
       if (deliveries.has(JSON.stringify([asset.name, u.reader, u.access])))
         continue;
       // Passive reads and stream deliveries have no producer invocation in this entry.
-      const y = cards.get(u.owner)?.y ?? 0;
+      const y = nextRow(cards.get(u.owner)?.y ?? 0);
       sideCard(id, 0, y);
       sideCard(u.reader, 1, y);
       edge(

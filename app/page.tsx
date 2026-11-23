@@ -37,7 +37,6 @@ import { AssetPanel, PlanAssetPanel } from "./asset-panel";
 import { workflowView } from "./chain-view";
 import {
   consumerAncestors,
-  expandPlanAsset,
   facadeGraph,
   planAssets,
   planGraph,
@@ -240,6 +239,7 @@ function Workbench({
   const [planRevision, setPlanRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const [planSelection, setPlanSelection] = useState<{ namespace: string; names: string[] } | null>(null);
   const [symbol, setSymbol] = useState("");
   const [sourceTarget, setSourceTarget] = useState<SourceLocation>();
   const [method, setMethod] = useState("");
@@ -296,11 +296,10 @@ function Workbench({
     [plan.value, selected],
   );
   const expanded = useMemo(() => {
-    const asset = assets.find((a) => a.name === openAsset);
-    return asset && plan.value?.chains
-      ? expandPlanAsset(plan.value.chains, asset)
-      : null;
-  }, [plan.value, assets, openAsset]);
+    if (planSelection?.namespace !== ns) return [];
+    const byName = new Map(assets.map((asset) => [asset.name, asset]));
+    return planSelection.names.flatMap((name) => byName.get(name) ?? []);
+  }, [assets, ns, planSelection]);
   const view = useMemo(() => {
     if (tab === "facade" && declaration)
       return facadeGraph(declaration, selected, openDeclarationAsset);
@@ -330,6 +329,7 @@ function Workbench({
   function enterCreatedNamespace(name: string) {
     setSelected("");
     setOpenAsset(null);
+    setPlanSelection(null);
     setSourceTarget(undefined);
     setSearch("");
     setNotice("已创建命名空间 " + name);
@@ -366,6 +366,7 @@ function Workbench({
       if (!id || id === "console")
         history.replaceState(history.state, "", "#plan");
       setOpenAsset(null);
+      setPlanSelection(null);
       setSelected((previous) =>
         previous.startsWith("asset:") ? "" : previous,
       );
@@ -416,7 +417,13 @@ function Workbench({
     setMethod("");
   }
   function toggleAsset(name: string) {
-    setOpenAsset((open) => (open === name ? null : name));
+    setPlanSelection((previous) => {
+      const names = previous?.namespace === ns ? previous.names : [];
+      return {
+        namespace: ns,
+        names: names.includes(name) ? names.filter((selected) => selected !== name) : [...names, name],
+      };
+    });
     if (!plan.value?.chains?.some((c) => c.effect === selected))
       setSelected("");
   }
@@ -481,6 +488,7 @@ function Workbench({
                   chooseNamespace(n);
                   setSelected("");
                   setOpenAsset(null);
+                  setPlanSelection(null);
                   setSymbol("");
                   setSourceTarget(undefined);
                   setAdding(null);
@@ -841,7 +849,7 @@ function Workbench({
                     namespace={ns}
                     assets={assets}
                     ancestors={ancestors}
-                    expanded={openAsset}
+                    expanded={expanded}
                     toggle={toggleAsset}
                   />
                 )}
