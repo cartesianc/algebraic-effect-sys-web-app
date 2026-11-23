@@ -2,6 +2,7 @@ import type { ConsumerChain, Snapshot } from "./console-model";
 import { EffectDetailCard } from "./effect-detail-card";
 import { consumerLayers } from "./workbench-graph";
 import { useWorkspace } from "./workspace-api";
+import { useEffectName } from "./node-aliases";
 
 export function ConsumerCards({
   chains,
@@ -11,7 +12,8 @@ export function ConsumerCards({
   effect: string;
 }) {
   const layers = consumerLayers(chains, effect);
-  if (!layers.length) return <p>生成图中没有 {effect} 的消费链。</p>;
+  const nameFor = useEffectName();
+  if (!layers.length) return <p>生成图中没有 {nameFor(effect)} 的消费链。</p>;
   return (
     <ol
       className="consumer-layers"
@@ -36,19 +38,19 @@ export function ConsumerCards({
                     node.parents.map((p) => (
                       <li key={p.effect}>
                         <span>
-                          {[p.via, ...(p.for ?? []), p.through]
+                          {[p.via, ...(p.for ?? []).map(name => nameFor("asset:" + name)), p.through && nameFor(p.through)]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
                         <code>
-                          {p.effect} → {node.effect}
+                          {nameFor(p.effect)} → {nameFor(node.effect)}
                         </code>
                       </li>
                     ))
                   ) : (
                     <li>
                       <span>input</span>
-                      <code>Root → {node.effect}</code>
+                      <code>{nameFor("Root")} → {nameFor(node.effect)}</code>
                     </li>
                   )}
                 </ul>

@@ -1,8 +1,12 @@
 import { Button } from "@mui/material";
 import { ChevronDown } from "lucide-react";
 import { HandlerCode } from "./handler-code";
+import { CodexHandlerButton } from "./codex-handler";
+import { NodeMetadata } from "./node-metadata";
+import { useEffectName } from "./node-aliases";
 import {
   styleOf,
+  handlerRoles,
   type Facade,
   type FacadeGraph,
   type RegistrationCard,
@@ -10,29 +14,32 @@ import {
   type SourceLocation,
 } from "./console-model";
 
-type CardActions = { openFile: (target?: SourceLocation) => void };
+type CardActions = { openFile: (target?: SourceLocation) => void; namespace: string; onSaved: () => void; busy: boolean };
 
 export function DeclarationDetails({
   card,
   effect,
   graph,
   openFile,
+  namespace, onSaved, busy,
 }: {
   card: RegistrationCard;
   effect: Effect;
   graph: FacadeGraph;
 } & CardActions) {
   const t = effect.typing;
+  const nameFor = useEffectName();
   return (
     <div className="inspect-group facade-details">
+      <NodeMetadata namespace={namespace} name={effect.name} />
       <dl>
         <dt>Input</dt>
-        <dd>{effect.input}</dd>
+        <dd title={effect.input}>{nameFor(effect.input)}</dd>
         {t.asset && (
           <>
             <dt>产出</dt>
-            <dd>
-              {t.asset.contract} · {t.asset.type}
+            <dd title={t.asset.contract}>
+              {nameFor("asset:" + t.asset.contract)} · {t.asset.type}
               {t.stream && " · 持续资产"}
             </dd>
           </>
@@ -41,8 +48,8 @@ export function DeclarationDetails({
         <dd>
           {effect.demands.length
             ? effect.demands.map((d, i) => (
-                <div key={i}>
-                  {d.access} {d.contract}
+                <div key={i} title={d.contract}>
+                  {d.access} {nameFor("asset:" + d.contract)}
                 </div>
               ))
             : "—"}
@@ -57,22 +64,24 @@ export function DeclarationDetails({
           <>
             <dt>Handles</dt>
             <dd>
-              {t.handles.map((h) => h.kind + " " + h.target).join(" · ") || "—"}
+              {t.handles.map((h) => h.kind + " " + (h.kind === "RaisedBy" ? h.target : nameFor(h.target))).join(" · ") || "—"}
             </dd>
           </>
         )}
       </dl>
-      {card.bindings.map((binding) => {
-        const handler = graph.handlers[binding.name];
+      {handlerRoles.filter(role => role in t).map((role) => {
+        const name = t[role];
+        const handler = name ? graph.handlers[name] : undefined;
         return (
-          <section className="facade-binding" key={binding.role}>
+          <section className="facade-binding" key={role}>
             <div>
-              <small>{binding.role}</small> <b>{binding.name}</b>
+              <small>{role}</small> <b>{name || "未绑定"}</b>
+              <CodexHandlerButton namespace={namespace} effect={effect.name} role={role} method={name} onSaved={onSaved} disabled={busy} />
             </div>
-            {handler.effects.length > 1 && (
-              <small>绑定于 {handler.effects.join("、")}</small>
+            {handler && handler.effects.length > 1 && (
+              <small>绑定于 {handler.effects.map(nameFor).join("、")}</small>
             )}
-            {handler.definitions.map((d) => (
+            {handler?.definitions.map((d) => (
               <details key={d.line} open>
                 <summary>
                   Handlers.hs · L{d.line}–{d.endLine}
@@ -85,7 +94,7 @@ export function DeclarationDetails({
                 </Button>
               </details>
             ))}
-            {!handler.definitions.length && (
+            {handler && !handler.definitions.length && (
               <small>Handlers.hs 中未定位到实现</small>
             )}
           </section>
@@ -116,6 +125,7 @@ export function FacadeCards({
   select,
   search,
   openFile,
+  namespace, onSaved, busy,
 }: {
   registrations: Facade["registrations"];
   graph: FacadeGraph;
@@ -127,10 +137,11 @@ export function FacadeCards({
     registrations.map(({ effect }) => [effect.name, effect]),
   );
   const query = search.trim().toLowerCase();
+  const nameFor = useEffectName();
   const cards = graph.cards
     .filter((c): c is RegistrationCard => c.category === "effect")
     .filter((c) =>
-      [c.label, c.kind, ...c.bindings.map((b) => b.name)].some((s) =>
+      [c.label, nameFor(c.id), c.kind, ...c.bindings.map((b) => b.name)].some((s) =>
         s.toLowerCase().includes(query),
       ),
     );
@@ -152,7 +163,7 @@ export function FacadeCards({
               </span>
               <span>
                 <small>{c.kind}</small>
-                <strong>{c.label}</strong>
+                <strong title={c.id}>{nameFor(c.id)}</strong>
               </span>
               <ChevronDown size={15} />
             </button>
@@ -162,6 +173,7 @@ export function FacadeCards({
                 effect={effect}
                 graph={graph}
                 openFile={openFile}
+                namespace={namespace} onSaved={onSaved} busy={busy}
               />
             ) : (
               <div className="facade-card-meta">

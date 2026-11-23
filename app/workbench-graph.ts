@@ -276,7 +276,7 @@ export function planGraph(
             ? "select"
             : undefined;
       edge(
-        { from: p.effect, to: c.effect, access: p.via, label, inChain: true },
+        { from: p.effect, to: c.effect, access: p.via, label, inChain: true, anchor: p.via === "anchor" ? p : undefined },
         focused.has(c.effect),
       );
     }

@@ -234,10 +234,5 @@ export function useWorkflowReport(namespace: string, revision: string, editing: 
       ? { ...prev, optimized: undefined, error: undefined } : prev),
     report,
     source,
-    // Changes whenever the displayed report changes, for remounting views.
-    version: JSON.stringify([
-      source,
-      report?.sources.map((s) => s.md5) ?? null,
-    ]),
   };
 }

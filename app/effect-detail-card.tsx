@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { styleOf, type Snapshot } from "./console-model";
 import { scriptSteps } from "./workbench-graph";
+import { AliasContext } from "./node-aliases";
+import { NodeMetadata } from "./node-metadata";
 
 export function EffectDetailCard({
   effect,
@@ -16,6 +18,8 @@ export function EffectDetailCard({
   children: ReactNode;
 }) {
   const [Icon, color, background] = styleOf(kind);
+  const { nameFor, namespace, cards } = useContext(AliasContext);
+  const [showTranslation, setShowTranslation] = useState(false);
   return (
     <article className="effect-detail-card" data-highlighted={highlighted}>
       <header>
@@ -24,11 +28,15 @@ export function EffectDetailCard({
         </span>
         <div>
           <small>{kind}</small>
-          <strong>{effect}</strong>
+          <strong title={effect}>{nameFor(effect)}</strong>
         </div>
         {roleLabel && <span className="consumer-role">{roleLabel}</span>}
       </header>
       {children}
+      {cards.has(effect) && <details onToggle={event => setShowTranslation(event.currentTarget.open)}>
+        <summary>卡片翻译</summary>
+        {showTranslation && <NodeMetadata namespace={namespace} name={effect} />}
+      </details>}
     </article>
   );
 }

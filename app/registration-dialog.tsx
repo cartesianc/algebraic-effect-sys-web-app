@@ -15,6 +15,8 @@ import {
   TextField,
 } from "@mui/material";
 import { declaredHandlers, type Facade } from "./console-model";
+import { CodexHandlerButton } from "./codex-handler";
+import { useEffectName } from "./node-aliases";
 import { useNamespaceBase } from "./workspace-api";
 
 const roles = {
@@ -56,8 +58,8 @@ function SelectField({
     </TextField>
   );
 }
-const choices = (labels: string[]) =>
-  labels.map((label) => ({ value: label, label }));
+const choices = (values: string[], display = (value: string) => value) =>
+  values.map((value) => ({ value, label: display(value) }));
 
 export function RegistrationDialog({
   data,
@@ -69,6 +71,7 @@ export function RegistrationDialog({
   onCreated: (name: string) => void;
 }) {
   const base = useNamespaceBase();
+  const nameFor = useEffectName();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("Excu");
   const [input, setInput] = useState("Root");
@@ -133,32 +136,10 @@ export function RegistrationDialog({
   const allowDemands = kind !== "Middleware" && kind !== "Pure";
   const duplicate = effects.some((e) => e.name === name.trim());
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (busy || duplicate || !name.trim()) return;
+  function proposedEffect() {
     const typing: Record<string, unknown> = { kind };
-    const newHandlers: Record<string, string> = Object.create(null);
-    for (const role of roles[kind]) {
-      if (bindings[role] !== "+") {
-        typing[role] = bindings[role] || null;
-        continue;
-      }
-      const method = methods[role];
-      const id = method?.name.trim();
-      if (
-        !id ||
-        !method.body.trim() ||
-        handlers.includes(id) ||
-        (id in newHandlers && newHandlers[id] !== method.body)
-      ) {
-        setFailure(
-          "请为每个新 Handler 填写独立的方法名和实现。已有方法可从列表选择。",
-        );
-        return;
-      }
-      typing[role] = id;
-      newHandlers[id] = method.body;
-    }
+    for (const role of roles[kind])
+      typing[role] = (bindings[role] === "+" ? methods[role]?.name.trim() : bindings[role]) || null;
     if (kind === "Context")
       Object.assign(typing, {
         asset: { type: assetType.trim(), contract: contract.trim() },
@@ -171,7 +152,7 @@ export function RegistrationDialog({
         const [kind, target] = t.split(" ");
         return { kind, target };
       });
-    const effect = {
+    return {
       name: name.trim(),
       typing,
       input: kind === "Middleware" ? "None" : input,
@@ -182,6 +163,23 @@ export function RegistrationDialog({
           })
         : [],
     };
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || duplicate || !name.trim()) return;
+    const effect = proposedEffect();
+    const newHandlers: Record<string, string> = Object.create(null);
+    for (const role of roles[kind]) {
+      if (bindings[role] !== "+") continue;
+      const method = methods[role];
+      const id = method?.name.trim();
+      if (!id || !method.body.trim() || handlers.includes(id) ||
+          (id in newHandlers && newHandlers[id] !== method.body)) {
+        setFailure("请为每个新 Handler 填写独立的方法名和实现。已有方法可从列表选择。");
+        return;
+      }
+      newHandlers[id] = method.body;
+    }
     setBusy(true);
     setFailure("");
     try {
@@ -230,6 +228,11 @@ export function RegistrationDialog({
         size="small"
         options={options}
         value={value}
+        getOptionLabel={option => {
+          if (label !== "Demands") return option;
+          const [access, id] = option.split(" ");
+          return access + " " + nameFor("asset:" + id);
+        }}
         onChange={(_, next) => change(next)}
         renderInput={(params) => <TextField {...params} label={label} />}
       />
@@ -285,6 +288,7 @@ export function RegistrationDialog({
                         .filter((e) => e.typing.kind !== "Middleware")
                         .map((e) => e.name),
                     ],
+                nameFor,
               )}
               change={setInput}
             />
@@ -358,6 +362,10 @@ export function RegistrationDialog({
                       })
                     }
                   />
+                  <CodexHandlerButton namespace={data.namespace} effect={name.trim()} role={role}
+                    method={methods[role]?.name.trim()} proposed={proposedEffect()}
+                    disabled={busy || duplicate || !name.trim() || !methods[role]?.name.trim()}
+                    onUse={(body) => setMethods(previous => ({...previous, [role]: {...previous[role], body}}))} />
                 </div>
               ))}
             {kind === "Context" && (
@@ -415,8 +423,8 @@ export function RegistrationDialog({
               requested.map((a) => (
                 <small key={a.contract}>
                   {a.continuous
-                    ? `requests 启动或加入 ${a.contract} 的会话，取当前一条供本次调用使用。`
-                    : `requests 将 ${a.contract} 的生产入口作为本 effect 的前驱执行。`}
+                    ? `requests 启动或加入 ${nameFor("asset:" + a.contract)} 的会话，取当前一条供本次调用使用。`
+                    : `requests 将 ${nameFor("asset:" + a.contract)} 的生产入口作为本 effect 的前驱执行。`}
                 </small>
               ))}
             {allowDemands && demands.some((d) => d.startsWith("streams ")) && (
@@ -440,7 +448,7 @@ export function RegistrationDialog({
                     </Button>
                   }
                 >
-                  当前声明中没有请求 {a.contract}。若它不是 alternative
+                  当前声明中没有请求 {nameFor("asset:" + a.contract)}。若它不是 alternative
                   的判定资产，SDK 会报 Asset never requested。
                 </Alert>
               ))}

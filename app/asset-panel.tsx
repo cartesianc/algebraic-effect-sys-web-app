@@ -1,167 +1,133 @@
+import { type ReactNode } from "react";
 import { Box, Layers3 } from "lucide-react";
 import { type FacadeGraph } from "./console-model";
 import { type PlanAsset } from "./workbench-graph";
+import { useEffectName } from "./node-aliases";
+import { NodeMetadata } from "./node-metadata";
+import { assetId } from "./chain-view";
 
-export function PlanAssetPanel({
-  assets,
-  ancestors,
-  expanded,
-  toggle,
-}: {
+function AssetBar({ label, count, children, details }: {
+  label: string;
+  count: number;
+  children: ReactNode;
+  details: ReactNode;
+}) {
+  return (
+    <section className="asset-panel" aria-label={label}>
+      <header className="asset-heading">
+        <Layers3 size={16} aria-hidden="true" />
+        <h2>资产</h2>
+        <span>{count}</span>
+      </header>
+      <div className="asset-list">{children}</div>
+      {details && <div className="production">{details}</div>}
+    </section>
+  );
+}
+
+function AssetButton({ id, name, representation, modes, open, onClick }: {
+  id: string;
+  name: string;
+  representation?: string | null;
+  modes: string[];
+  open: boolean;
+  onClick: () => void;
+}) {
+  const nameFor = useEffectName();
+  return (
+    <button type="button" className={`asset-toggle${modes.length ? " demanded" : ""}`}
+      aria-expanded={open} onClick={onClick}>
+      <Box size={16} aria-hidden="true" />
+      <span className="asset-name">
+        <strong title={name}>{nameFor(id)}</strong>
+        {representation && <small>{representation}</small>}
+        {!!modes.length && (
+          <span className="access-modes">
+            {[...new Set(modes)].map((mode) => <span key={mode}>{mode}</span>)}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function PlanAssetPanel({ namespace, assets, ancestors, expanded, toggle }: {
+  namespace: string;
   assets: PlanAsset[];
   ancestors: Set<string>;
   expanded: string | null;
   toggle: (asset: string) => void;
 }) {
+  const nameFor = useEffectName();
+  const active = assets.find((asset) => asset.name === expanded);
   return (
-    <aside className="asset-panel" aria-label="gen 剧本资产">
-      <header className="asset-heading">
-        <Layers3 size={16} />
-        <h2>资产</h2>
-        <span>{assets.length}</span>
-      </header>
-      <div className="asset-list">
-        {assets.map((asset) => {
-          const open = asset.name === expanded;
-          const modes = [
-            ...new Set(
-              asset.uses
-                .filter((u) => ancestors.has(u.owner))
-                .map((u) => u.access),
-            ),
-          ];
-          return (
-            <article
-              key={asset.name}
-              className={`asset-entry${modes.length ? " demanded" : ""}`}
-            >
-              <button
-                className="asset-toggle"
-                aria-expanded={open}
-                onClick={() => toggle(asset.name)}
-              >
-                <Box size={16} />
-                <span className="asset-name">
-                  <strong>{asset.name}</strong>
-                  <small>{asset.representation}</small>
-                  {!!modes.length && (
-                    <span className="access-modes">
-                      {modes.map((mode) => (
-                        <span key={mode}>{mode}</span>
-                      ))}
-                    </span>
-                  )}
-                </span>
-              </button>
-              {open && (
-                <div className="production">
-                  {asset.continuous && <p>由会话交付</p>}
-                  <dl>
-                    {[...new Set(asset.uses.map((u) => u.access))].map(
-                      (access) => (
-                        <div key={access}>
-                          <dt>{access}</dt>
-                          <dd>
-                            {[
-                              ...new Set(
-                                asset.uses
-                                  .filter((u) => u.access === access)
-                                  .map((u) => u.reader),
-                              ),
-                            ].join("、")}
-                          </dd>
-                        </div>
-                      ),
-                    )}
-                  </dl>
-                </div>
-              )}
-            </article>
-          );
-        })}
-        {!assets.length && <p>当前剧本没有资产依赖。</p>}
+    <AssetBar label="生成图资产" count={assets.length} details={active && <>
+      <NodeMetadata namespace={namespace} name={assetId(active.name)} />
+      <div>
+        {active.continuous && <p>由会话交付</p>}
+        <dl>
+          {[...new Set(active.uses.map((use) => use.access))].map((access) => (
+            <div key={access}>
+              <dt>{access}</dt>
+              <dd>{[...new Set(active.uses.filter((use) => use.access === access)
+                .map((use) => use.reader))].map(nameFor).join("、")}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
-    </aside>
+    </>}>
+      {assets.map((asset) => (
+        <AssetButton key={asset.name} id={assetId(asset.name)} name={asset.name}
+          representation={asset.representation} open={asset === active}
+          modes={asset.uses.filter((use) => ancestors.has(use.owner)).map((use) => use.access)}
+          onClick={() => toggle(asset.name)} />
+      ))}
+      {!assets.length && <p className="asset-empty">当前剧本没有资产依赖。</p>}
+    </AssetBar>
   );
 }
 
-export function AssetPanel({
-  graph,
-  selected,
-  expanded,
-  select,
-}: {
+export function AssetPanel({ namespace, graph, selected, expanded, select }: {
+  namespace: string;
   graph: FacadeGraph;
   selected: string;
   expanded: string | null;
   select: (id: string) => void;
 }) {
-  const assets = graph.cards.filter((c) => c.category === "asset");
+  const assets = graph.cards.filter((card) => card.category === "asset");
+  const active = assets.find((asset) => asset.id === expanded);
+  const uses = graph.edges.filter((edge) => edge.from === active?.id);
+  const nameFor = useEffectName();
   return (
-    <aside className="asset-panel" aria-label="声明资产">
-      <header className="asset-heading">
-        <Layers3 size={16} />
-        <h2>资产</h2>
-        <span>{assets.length}</span>
-      </header>
-      <div className="asset-list">
-        {assets.map((asset) => {
-          const id = asset.id,
-            open = expanded === id;
-          const uses = graph.edges.filter((e) => e.from === id);
-          const modes = uses.filter((e) => e.to === selected);
-          return (
-            <article
-              key={id}
-              className={`asset-entry${modes.length ? " demanded" : ""}`}
-            >
-              <button
-                className="asset-toggle"
-                aria-expanded={open}
-                onClick={() => select(id)}
-              >
-                <Box size={16} />
-                <span className="asset-name">
-                  <strong>{asset.label}</strong>
-                  <small>{asset.representation}</small>
-                  {!!modes.length && (
-                    <span className="access-modes">
-                      {modes.map((d) => (
-                        <span key={d.access}>{d.access}</span>
-                      ))}
-                    </span>
-                  )}
-                </span>
-              </button>
-              {open && (
-                <div className="production">
-                  <h3>声明的生产链</h3>
-                  <ol>
-                    {asset.producerChain.map((name) => (
-                      <li key={name}>
-                        <button onClick={() => select(name)}>{name}</button>
-                      </li>
-                    ))}
-                  </ol>
-                  <dl>
-                    {["requests", "requires", "streams"].map((access) => (
-                      <div key={access}>
-                        <dt>{access}</dt>
-                        <dd>
-                          {uses
-                            .filter((e) => e.access === access)
-                            .map((e) => e.to)
-                            .join("、") || "—"}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </div>
-              )}
-            </article>
-          );
-        })}
+    <AssetBar label="声明资产" count={assets.length} details={active && <>
+      <NodeMetadata namespace={namespace} name={active.id} />
+      <div>
+        <h3>声明的生产链</h3>
+        <ol>
+          {active.producerChain.map((name) => (
+            <li key={name}>
+              <button title={name} onClick={() => select(name)}>{nameFor(name)}</button>
+            </li>
+          ))}
+        </ol>
       </div>
-    </aside>
+      <dl>
+        {["requests", "requires", "streams"].map((access) => (
+          <div key={access}>
+            <dt>{access}</dt>
+            <dd>{uses.filter((edge) => edge.access === access)
+              .map((edge) => nameFor(edge.to)).join("、") || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+    </>}>
+      {assets.map((asset) => (
+        <AssetButton key={asset.id} id={asset.id} name={asset.label}
+          representation={asset.representation} open={asset === active}
+          modes={graph.edges.filter((edge) => edge.from === asset.id && edge.to === selected)
+            .map((edge) => edge.access)}
+          onClick={() => select(asset.id)} />
+      ))}
+    </AssetBar>
   );
 }

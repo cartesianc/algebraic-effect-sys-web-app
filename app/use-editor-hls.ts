@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { SemanticTokens } from "./handler-code";
 
 export type Position = { line: number; character: number };
 export type HlsRange = { start: Position; end: Position };
@@ -9,6 +10,7 @@ type Reply =
   | { type: "ready" }
   | { type: "unavailable"; message: string; reason?: string }
   | { type: "diagnostics"; file: string; version?: number | null; items: Diagnostic[] }
+  | ({ type: "tokens"; file: string; version: number } & SemanticTokens)
   | { type: "hover"; file: string; version: number; id: number; result?: { contents: HoverText | HoverText[] } }
   | { type: "definition"; file: string; version: number; id: number; result?: Target };
 type Buffer = { text: string; version: number };
@@ -31,6 +33,7 @@ export function useEditorHls(url: string | null, file: string, text: string, onD
   const [state, setState] = useState<Availability>();
   const [tip, setTip] = useState<{ file: string; text: string; value: string }>();
   const [reports, setReports] = useState(new Map<string, { text: string; items: Diagnostic[] }>());
+  const [colors, setColors] = useState(new Map<string, { text: string; tokens: SemanticTokens }>());
   const nextId = useRef(0);
   const receive = useEffectEvent((s: Session, msg: Reply) => {
     if (msg.type === "ready") {
@@ -45,6 +48,8 @@ export function useEditorHls(url: string | null, file: string, text: string, onD
       if (!buffer || (msg.version != null && msg.version !== buffer.version)) return;
       if (msg.type === "diagnostics") {
         setReports((all) => new Map(all).set(msg.file, { text: buffer.text, items: msg.items }));
+      } else if (msg.type === "tokens") {
+        setColors((all) => new Map(all).set(msg.file, { text: buffer.text, tokens: msg }));
       } else if (s.ids[msg.type] === msg.id && msg.file === file && buffer.text === text) {
         if (msg.type === "definition") onDefinition(msg.result);
         else {
@@ -92,15 +97,17 @@ export function useEditorHls(url: string | null, file: string, text: string, onD
     s.ws.send(JSON.stringify({ type, id, file, version: buffer.version, position }));
   }
   const report = reports.get(file);
+  const coloring = colors.get(file);
   return {
     status: state ?? { label: "HLS 连接中…" }, query,
+    semantic: state?.ready && coloring?.text === text ? coloring.tokens : undefined,
     diagnostics: state?.ready && report?.text === text ? report.items : [],
     hover: state?.ready && tip?.file === file && tip.text === text ? tip.value : "",
     clearHover() {
       if (session.current) session.current.ids.hover = 0;
       setTip(undefined);
     },
-    retry() { setState(undefined); setReports(new Map()); setTip(undefined); setAttempt((n) => n + 1); },
+    retry() { setState(undefined); setReports(new Map()); setColors(new Map()); setTip(undefined); setAttempt((n) => n + 1); },
     sync: () => sync(session.current, file, text),
     saved() {
       const s = session.current;

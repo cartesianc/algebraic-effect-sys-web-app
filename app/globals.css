@@ -61,6 +61,15 @@
 .hs-output { color: #006b52; }
 .hs-read { color: #185d96; }
 .hs-flow { color: #694397; }
+.hs-keyword, .hs-pragma { color: #79439b; }
+.hs-module, .hs-type, .hs-constructor { color: #145989; }
+.hs-string { color: #82601b; }
+.hs-number { color: #a33c43; }
+.hs-comment { color: #587060; }
+.hs-operator { color: #674d7d; }
+.hs-function { color: #155f77; }
+.hs-field { color: #84531e; }
+.hs-parameter, .hs-variable { color: #394d66; }
 @media (forced-colors: active) {
   .source-editor pre { display: none; }
   .source-editor textarea { color: CanvasText; caret-color: auto; }
@@ -398,7 +407,8 @@ main {
   padding-inline-start: 18px;
 }
 .console-workspace {
-  grid-template-columns: minmax(0, 1fr) clamp(235px, 24%, 340px);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) fit-content(42%);
 }
 .chain-canvas {
   position: relative;
@@ -407,12 +417,14 @@ main {
   overflow: hidden;
 }
 .asset-panel {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
+  overflow: auto;
   background: #fff;
-  border-inline-start: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
 .asset-heading,
 .asset-selection,
@@ -425,14 +437,17 @@ main {
 }
 .asset-heading {
   color: #345664;
+  border: 0;
+  border-inline-end: 1px solid var(--line);
+  white-space: nowrap;
 }
 .asset-heading h2 {
   font-size: 14px;
   margin: 0;
 }
 .asset-heading > span {
-  margin-left: auto;
   font: 12px var(--mono);
+  color: var(--muted);
 }
 .asset-selection,
 .chain-choice {
@@ -455,21 +470,14 @@ main {
   font: 12px var(--mono);
 }
 .asset-list {
-  overflow: auto;
-  padding: 10px;
-}
-.asset-entry {
-  margin-bottom: 7px;
-  border: 1px solid #d9e2e5;
-  border-radius: 8px;
-}
-.asset-entry.demanded {
-  background: #edf5fb;
-  border-color: #76a4c4;
-  box-shadow: inset 3px 0 #39749e;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 7px 10px;
 }
 .asset-toggle,
-.production button {
+.production ol button {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -482,15 +490,32 @@ main {
   color: inherit;
 }
 .asset-toggle:hover,
-.production button:hover {
+.production ol button:hover {
   background: #55727c0d;
+}
+.asset-toggle {
+  flex: none;
+  width: max-content;
+  min-width: min(9rem, 100%);
+  max-width: min(14rem, 100%);
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+}
+.asset-toggle.demanded {
+  background: #edf5fb;
+  border-color: #76a4c4;
+  box-shadow: inset 3px 0 #39749e;
+}
+.asset-toggle[aria-expanded="true"] {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
 }
 .asset-icon {
   color: #477182;
   flex-shrink: 0;
 }
 .asset-name,
-.production button span {
+.production ol button span {
   display: grid;
   gap: 3px;
   min-width: 0;
@@ -528,8 +553,19 @@ main {
   color: #285777;
 }
 .production {
-  padding: 8px 11px 12px;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+  gap: 12px 20px;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
   border-top: 1px solid var(--line);
+}
+.production > .inspect-group {
+  padding: 0;
+  border: 0;
 }
 .production h3 {
   font-size: 11px;
@@ -565,7 +601,7 @@ main {
 .production li.shared-step + li.shared-step.input-step::before {
   border-color: #168669;
 }
-.production button {
+.production ol button {
   padding: 6px 9px;
 }
 .asset-empty {
@@ -578,9 +614,14 @@ main {
 }
 .production dl {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 10px;
+  gap: 4px;
+  margin: 0;
   font-size: 12px;
+}
+.production dl > div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 8px;
 }
 .production dd { margin: 0; overflow-wrap: anywhere; }
 .production dt, .production p { color: var(--muted); font-size: 12px; }
@@ -674,7 +715,7 @@ main {
 .workflow-hanging::before { top: 0; }
 .workflow-hanging::after { bottom: 0; }
 .workflow-mount {
-  height: 44px;
+  height: 52px;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   align-content: center;
@@ -682,7 +723,10 @@ main {
   column-gap: 5px;
   font: 600 12px/16px var(--mono);
 }
-.workflow-mount small, .workflow-mount strong {
+.workflow-mount strong {
+  line-break: anywhere;
+}
+.workflow-mount small {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -737,6 +781,8 @@ main {
   stroke-width: 2.5px !important;
 }
 .graph-card {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   width: 100%;
   border-radius: 9px;
@@ -748,6 +794,25 @@ main {
 .graph-card.active {
   border-color: #18836e;
   box-shadow: 0 0 0 2px #239f7c30;
+}
+.graph-translation-lock {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 2;
+}
+.graph-translation-lock .translation-lock {
+  background: white;
+  padding: 2px;
+  opacity: 0;
+}
+.react-flow__node:hover .translation-lock,
+.graph-translation-lock .translation-lock:focus-visible,
+.graph-translation-lock .translation-lock[aria-pressed="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .graph-translation-lock .translation-lock { opacity: 1; }
 }
 .graph-card.shared {
   border: 2px solid #168669;
@@ -765,26 +830,40 @@ main {
   background: #eef5fb;
 }
 .node-line {
-  display: flex;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 31px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
-  height: 58px;
-  padding: 0 11px;
+  gap: 8px;
+  padding: 0 10px;
 }
 .node-line > div {
   min-width: 0;
 }
+.node-caption {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 8px;
+  margin-bottom: 2px;
+}
 .node-line small {
   font: 10px var(--mono);
   color: #61757c;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .node-line strong {
   display: block;
   font-size: 13px;
+  line-height: 17px;
   letter-spacing: -0.03em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-break: anywhere;
+  overflow-wrap: anywhere;
+  max-height: 34px;
+  overflow: auto;
 }
 .chevron {
   margin-left: auto;
@@ -803,6 +882,8 @@ main {
   place-items: center;
 }
 .node-detail {
+  flex: none;
+  height: 25px;
   border-top: 1px solid #cfe4dd;
   padding: 5px 9px;
   color: #087460;
@@ -824,11 +905,20 @@ main {
   padding: 15px;
   border-bottom: 1px solid #e7eced;
 }
+.inspect-head {
+  padding-block: 10px 8px;
+}
 .inspect-head h2 {
-  margin: 8px 0 5px;
-  font-size: 22px;
+  margin: 4px 0 2px;
+  font-size: 18px;
   letter-spacing: -0.055em;
   overflow-wrap: anywhere;
+}
+.inspect-head + .inspect-group {
+  padding-top: 8px;
+}
+.facade-details > .inspect-group {
+  padding: 0 0 8px;
 }
 .mono,
 .demand,
@@ -847,6 +937,29 @@ pre,
 }
 .inspect-group:last-child {
   border: 0;
+}
+.inspector :where(.translation-alias, .translation-description) {
+  font-size: 14px;
+}
+.translation-description {
+  margin-top: 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.translation-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-items: start;
+  align-items: center;
+  gap: 2px 6px;
+  margin-top: 8px;
+}
+.translation-actions > button:nth-child(2) {
+  justify-self: end;
+}
+.translation-actions > .translation-lock {
+  grid-column: 1 / -1;
+  justify-self: center;
 }
 .inspect-group h3 {
   margin: 0 0 12px;
@@ -998,14 +1111,6 @@ dd small,
   }
 }
 @media (max-width: 600px) {
-  .console-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 38%);
-  }
-  .asset-panel {
-    border-inline-start: 0;
-    border-top: 1px solid var(--line);
-  }
   .topbar {
     padding: 6px 9px;
     gap: 6px 9px;

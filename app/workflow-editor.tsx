@@ -9,6 +9,10 @@ import {
   TextField,
 } from "@mui/material";
 import { Graph } from "./graph";
+import { CodexHandlerButton } from "./codex-handler";
+import { NodeMetadata } from "./node-metadata";
+import { useEffectName } from "./node-aliases";
+import { handlerRoles } from "./console-model";
 import { workflowView } from "./chain-view";
 import type { Effect, Workflow } from "./console-model";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
@@ -74,18 +78,22 @@ function sourceCanvas(root: SourceNode) {
 type Operation = "append" | "append_branch" | "name";
 function BranchForm({
   branches,
+  namespace, leafEffect,
   route,
   revision,
   saved,
   close,
 }: {
   branches: Branch[];
+  namespace: string;
+  leafEffect?: string;
   route: string;
   revision: string;
   saved: (files: string[]) => void;
   close: () => void;
 }) {
   const base = useNamespaceBase();
+  const nameFor = useEffectName();
   const [index, setIndex] = useState(branches.length - 1);
   const [action, setAction] = useState<Operation>("append");
   const [composition, setComposition] = useState("chain");
@@ -95,12 +103,13 @@ function BranchForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const options = useWorkspace<{ revision: string; effects: Effect[] }>(
-    action === "name" ? null : route,
+    action === "name" && !leafEffect ? null : route,
     0,
   );
   const entries = options.value?.effects.filter((e) =>
     ["Excu", "Scoped"].includes(e.typing.kind),
   );
+  const selectedEffect = entries?.find(e => e.name === leafEffect);
   const stale = options.value && options.value.revision !== revision;
   const branch = branches[index];
   const naming = action === "name";
@@ -141,6 +150,13 @@ function BranchForm({
     >
       <fieldset disabled={busy}>
         <legend>编辑分支</legend>
+        {selectedEffect && handlerRoles.filter(r => r in selectedEffect.typing).map(role => (
+          <div className="branch-effect" key={role}>
+            <small>{role} · {selectedEffect.typing[role] || "未绑定"}</small>
+            <CodexHandlerButton namespace={namespace} effect={selectedEffect.name} method={selectedEffect.typing[role]}
+              role={role} disabled={busy || !!stale} onSaved={saved} />
+          </div>
+        ))}
         <div className="branch-path" aria-label="该节点所属分支">
           {branches.map((b, i) => (
             <button
@@ -214,8 +230,8 @@ function BranchForm({
                   }
                 >
                   {(entries ?? []).map((e) => (
-                    <MenuItem key={e.name} value={e.name}>
-                      {e.name}
+                    <MenuItem key={e.name} value={e.name} title={e.name}>
+                      {nameFor(e.name)}
                     </MenuItem>
                   ))}
                 </TextField>
@@ -293,16 +309,17 @@ function BranchForm({
 }
 
 export function WorkflowEditor({
-  route,
+  namespace,
   refresh,
   blocked,
   saved,
 }: {
-  route: string;
+  namespace: string;
   refresh: number;
   blocked: string;
   saved: (files: string[]) => void;
 }) {
+  const route = "/" + encodeURIComponent(namespace);
   const doc = useWorkspace<Document>(route + "/facade/workflow", refresh);
   const graph = useMemo(
     () => doc.value && sourceCanvas(doc.value.tree),
@@ -317,6 +334,7 @@ export function WorkflowEditor({
   if (!doc.value || !graph)
     return <div className="loading">正在读取手写 Workflow…</div>;
   const branches = open && graph.branches.get(open.id);
+  const leaf = graph.view.items.find(item => item.id === open?.id);
   return (
     <div className="workflow-workspace">
       <div className="chain-canvas">
@@ -338,6 +356,8 @@ export function WorkflowEditor({
             anchorOrigin={{ vertical: "center", horizontal: "right" }}
             transformOrigin={{ vertical: "center", horizontal: "left" }}
           >
+            {leaf && leaf.caption !== "手写表达式" && leaf.label !== "空分支" &&
+              <NodeMetadata namespace={namespace} name={leaf.label} />}
             {blocked || !branches?.length ? (
               <Alert severity="info">
                 {blocked || "这个表达式由手写代码构造，可在手写源码页修改。"}
@@ -345,6 +365,8 @@ export function WorkflowEditor({
             ) : (
               <BranchForm
                 key={open.id}
+                namespace={namespace}
+                leafEffect={leaf?.label}
                 route={route + "/authoring"}
                 revision={open.revision}
                 branches={branches}

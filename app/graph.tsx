@@ -18,6 +18,8 @@ import {
 } from "@xyflow/react";
 import { ChevronDown, Pencil, Shield } from "lucide-react";
 import { styleOf } from "./console-model";
+import { nodeLabel, useEffectName } from "./node-aliases";
+import { CardLock } from "./node-metadata";
 import {
   cardHeight,
   cardWidth,
@@ -32,6 +34,8 @@ import {
 
 type CardData = {
   label: string;
+  registeredName?: string;
+  cardKey?: string;
   kind: string;
   caption: string;
   active?: boolean;
@@ -54,7 +58,7 @@ type CanvasNode =
 function GraphCard({ data, type }: NodeProps<CardNode>) {
   const interactive = type === "effect" || data.editing;
   const [Icon, color, bg] = styleOf(data.kind);
-  return (
+  return (<>
     <div
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
@@ -116,16 +120,19 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
           <Icon size={17} />
         </span>
         <div>
-          <small>{data.caption}</small>
-          <strong title={interactive ? data.label : undefined}>
+          <div className="node-caption">
+            <small title={data.caption}>{data.caption}</small>
+            {data.editing ? <Pencil size={13} className="chevron" /> : interactive && <ChevronDown size={13} className="chevron" />}
+          </div>
+          <strong title={interactive ? data.registeredName ?? data.label : undefined}>
             {data.label}
           </strong>
         </div>
-        {data.editing ? <Pencil size={13} className="chevron" /> : interactive && <ChevronDown size={13} className="chevron" />}
       </div>
       {data.active && <div className="node-detail">{data.detail}</div>}
     </div>
-  );
+    {data.cardKey && <span className="graph-translation-lock"><CardLock name={data.cardKey} /></span>}
+  </>);
 }
 function Junction() {
   return (
@@ -269,6 +276,11 @@ function FacadeEdge({
   );
 }
 const edgeTypes = { workflow: WorkflowEdge, facade: FacadeEdge };
+const initialFitRatio = 0.87;
+const initialFit = {
+  padding: `${(1 - initialFitRatio) * 50}%`,
+  maxZoom: 1.1 * initialFitRatio,
+} as const;
 
 export function Graph({
   view,
@@ -285,6 +297,7 @@ export function Graph({
   onEdit?: (id: string, anchor: Element) => void;
   search: string;
 }) {
+  const nameFor = useEffectName();
   const { nodes, edges } = useMemo(() => {
     const ports = new Map(
       view.items.map((item) => [item.id, new Set<string>()]),
@@ -312,6 +325,10 @@ export function Graph({
         ports.get(to)?.add(link.lateral ? targetHandle : "target");
       }
       const active = from === selected || to === selected;
+      const label = link.anchor
+        ? ["anchor", ...(link.anchor.for ?? []).map(name => nameFor("asset:" + name)),
+            link.anchor.through && nameFor(link.anchor.through)].filter(Boolean).join(" · ")
+        : link.label;
       const color = inChain
         ? "#386f9b"
         : shared || production
@@ -339,8 +356,8 @@ export function Graph({
         }),
         type: route ? "facade" : relation ? "workflow" : (type ?? "smoothstep"),
         ...((link.request || link.label) && {
-          label: link.label ?? (link.session ? "会话" : "requests"),
-          ariaLabel: `${from} → ${to} · ${link.label ?? link.request}`,
+          label: label ?? (link.session ? "会话" : "requests"),
+          ariaLabel: `${from} → ${to} · ${label ?? link.request}`,
           labelStyle: {
             fill: route && !active && !production ? "#4b616c" : color,
             fontSize: 11,
@@ -374,6 +391,7 @@ export function Graph({
     });
     const needle = search.trim().toLowerCase();
     const nodes: CanvasNode[] = view.items.map((item) => {
+      const label = nodeLabel(item, nameFor);
       const active = item.id === selected;
       const height = active ? expandedCardHeight : cardHeight;
       const routedPorts = facadePorts.get(item.id)!;
@@ -394,16 +412,19 @@ export function Graph({
             height: 6,
           })),
         }),
-        ariaLabel: item.label,
+        ariaLabel: label,
         data: {
           ...item,
+          label,
+          registeredName: item.label,
+          cardKey: item.id.startsWith("asset:") ? item.id : item.label,
           editing: !!onEdit,
           active,
           ports: [...ports.get(item.id)!],
           facadePorts: routedPorts,
           dim:
             item.muted ||
-            (!!needle && !item.label.toLowerCase().includes(needle)),
+            (!!needle && ![item.label, label].some(n => n.toLowerCase().includes(needle))),
         },
       };
     });
@@ -434,11 +455,11 @@ export function Graph({
         position: { x, y },
         width: hangingWidth,
         height,
-        data: { mounts },
+        data: { mounts: mounts.map(m => ({ ...m, hook: nameFor(m.hook) })) },
         selectable: false,
         focusable: false,
         ariaLabel: mounts
-          .map(({ hook, target }) => `${hook} 挂载于 ${target}`)
+          .map(({ hook, target }) => `${nameFor(hook)} 挂载于 ${target}`)
           .join("；"),
       });
     }
@@ -458,7 +479,7 @@ export function Graph({
       });
     }
     return { nodes, edges };
-  }, [view, selected, selectLinks, search, onEdit]);
+  }, [view, selected, selectLinks, search, onEdit, nameFor]);
   return (
     <ReactFlow<CanvasNode>
       nodes={nodes}
@@ -466,7 +487,7 @@ export function Graph({
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       fitView
-      fitViewOptions={{ padding: 0.08, maxZoom: 1.1 }}
+      fitViewOptions={initialFit}
       minZoom={0.12}
       maxZoom={2.5}
       nodesDraggable={false}

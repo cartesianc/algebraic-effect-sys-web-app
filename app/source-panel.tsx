@@ -308,7 +308,7 @@ export function SourcePanel({
         )}
         <div className="source-editor">
           <pre aria-hidden="true" ref={mirror}>
-            <HandlerCode source={source} />
+            <HandlerCode source={source} semantic={hls.semantic} />
           </pre>
           <textarea
             ref={code}

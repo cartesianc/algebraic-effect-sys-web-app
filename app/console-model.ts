@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 
+export const handlerRoles = ["handler", "parser", "open", "close", "detect", "resolve"] as const;
 export type Effect = {
   name: string;
   input: string;

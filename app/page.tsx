@@ -19,6 +19,7 @@ import {
   FileCode2,
   FolderCode,
   Hammer,
+  Languages,
   Play,
   Plus,
   RefreshCw,
@@ -26,6 +27,9 @@ import {
 } from "lucide-react";
 import { Graph } from "./graph";
 import { GraphInspector } from "./graph-inspector";
+import { NodeMetadata } from "./node-metadata";
+import { TranslationButton } from "./translation-button";
+import { AliasContext, nodeLabel, useNodeAliases } from "./node-aliases";
 import { MethodCards } from "./effect-detail-card";
 import { HandlerCode } from "./handler-code";
 import { DeclarationDetails, FacadeCards } from "./facade-cards";
@@ -255,7 +259,9 @@ function Workbench({
       ? "LinesDemo"
       : (list?.[0] ?? "");
   const route = "/" + encodeURIComponent(ns);
+  const showsNodes = tab !== "source" && tab !== "gened";
   const editing = declarationTab(tab) || tab === "source" || tab === "workflow-edit";
+  const aliases = useNodeAliases(showsNodes ? ns : "", !editing);
   const facade = useWorkspace<Facade>(
     ns && (declarationTab(tab) || adding === "registration")
       ? route + "/facade"
@@ -313,7 +319,7 @@ function Workbench({
     tree,
     reportCanvas,
   ]);
-  const searchableNodes = tab === "facade" ? declaration?.cards : view?.items;
+  const searchableNodes = declarationTab(tab) ? declaration?.cards : view?.items;
   const command = useCommand(editing ? "" : ns, revision, () =>
     setRevision((r) => r + 1),
   );
@@ -416,6 +422,7 @@ function Workbench({
   }
   return (
     <ThemeProvider theme={theme}>
+      <AliasContext.Provider value={aliases}>
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
@@ -546,9 +553,10 @@ function Workbench({
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    const n = searchableNodes?.find(
-                      (n) => n.label === e.target.value,
-                    );
+                    const value = e.target.value;
+                    const matches = searchableNodes?.filter(n => nodeLabel(n, aliases.nameFor) === value);
+                    const n = searchableNodes?.find(n => n.label === value) ??
+                      (matches?.length === 1 ? matches[0] : undefined);
                     if (n) {
                       if (tab === "facade") select(n.id, false);
                       else setSelected(n.id);
@@ -558,9 +566,17 @@ function Workbench({
               )}
               <datalist id="node-names">
                 {searchableNodes?.map((n) => (
-                  <option key={n.id} value={n.label} />
+                  <option key={n.id} value={n.label} label={nodeLabel(n, aliases.nameFor)} />
                 ))}
               </datalist>
+              {showsNodes && (
+                <Tooltip title={aliases.failed ? "别名读取失败，正在重试" : aliases.enabled ? "切换为注册名" : "显示节点的中文别名"}>
+                  <Button size="small" aria-label="翻译节点名称" aria-pressed={aliases.enabled}
+                    variant={aliases.enabled ? "contained" : "text"}
+                    startIcon={<Languages size={16} />} onClick={aliases.toggle}>翻译</Button>
+                </Tooltip>
+              )}
+              {showsNodes && ns && <TranslationButton key={ns} namespace={ns} refresh={aliases.refresh} />}
               {editing && tab !== "workflow-edit" && (
                 <>
                   <Button
@@ -670,7 +686,7 @@ function Workbench({
                 </Alert>
               ))}
             {ns && tab === "workflow-edit" && !editPreview ? (
-              <WorkflowEditor key={ns} route={route} refresh={revision}
+              <WorkflowEditor key={ns} namespace={ns} refresh={revision}
                 blocked={drafts.size ? "请先保存或撤销手写源码草稿。" : command.result?.running || ast.busy ? "命令执行中，结束后可编辑。" : !activeProject?.sdkReady ? "请先构建项目 SDK，再校验并保存。" : ""}
                 saved={(files) => { setNotice("已保存 " + files.join("、")); saved(ns); }} />
             ) : ns && (tab === "source" || tab === "gened") ? (
@@ -693,6 +709,7 @@ function Workbench({
                 select={select}
                 search={search}
                 openFile={setSourceTarget}
+                namespace={ns} onSaved={() => saved(ns)} busy={!!drafts.size || !!command.result?.running}
               />
             ) : view ? (
               <div
@@ -704,12 +721,7 @@ function Workbench({
               >
                 <div className="chain-canvas">
                   <Graph
-                    key={
-                      ns +
-                      tab +
-                      revision +
-                      (reportCanvas ? ast.version : "")
-                    }
+                    key={`${ns}/${tab}/${reportCanvas && ast.source === "optimized" ? "optimized" : "base"}`}
                     view={view}
                     selected={selected}
                     selectLinks={!reportCanvas}
@@ -724,7 +736,7 @@ function Workbench({
                       <>
                         <div className="inspect-head">
                           <small>{current.kind}</small>
-                          <h2>{current.label}</h2>
+                          <h2 title={current.label}>{nodeLabel(current, aliases.nameFor)}</h2>
                           {reportCanvas && node && (
                             <>
                               <code>AST [{node.path.join(", ")}]</code>
@@ -749,6 +761,9 @@ function Workbench({
                             </>
                           )}
                         </div>
+                        {((reportCanvas && node?.effect) || (tab === "plan" && reg)) && (
+                          <NodeMetadata namespace={ns} name={reportCanvas ? node!.effect! : reg!.name} />
+                        )}
                         {tab === "workflow" && node?.effect && (
                           <WorkflowConsumer
                             route={route}
@@ -764,6 +779,7 @@ function Workbench({
                               effect={reg}
                               graph={facade.value.graph}
                               openFile={setSourceTarget}
+                              namespace={ns} onSaved={() => saved(ns)} busy={!!drafts.size || !!command.result?.running}
                             />
                           )}
                         {tab === "plan" && plan.value && (
@@ -813,6 +829,7 @@ function Workbench({
                 </div>
                 {tab === "facade" && facade.value?.graph && (
                   <AssetPanel
+                    namespace={ns}
                     graph={facade.value.graph}
                     expanded={openAsset}
                     selected={selected}
@@ -821,6 +838,7 @@ function Workbench({
                 )}
                 {tab === "plan" && (
                   <PlanAssetPanel
+                    namespace={ns}
                     assets={assets}
                     ancestors={ancestors}
                     expanded={openAsset}
@@ -909,6 +927,7 @@ function Workbench({
           )}
         </main>
       </div>
+      </AliasContext.Provider>
     </ThemeProvider>
   );
 }

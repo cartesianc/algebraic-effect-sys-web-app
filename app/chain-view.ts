@@ -1,13 +1,13 @@
 import { type Workflow } from "./console-model";
 
 export const cardWidth = 180;
-export const cardHeight = 60;
-export const expandedCardHeight = 85;
+export const cardHeight = 72;
+export const expandedCardHeight = cardHeight + 25;
 export const scopeBraceDepth = 11;
 export const scopeTitleHeight = 18;
 export const hangingWidth = 172;
 const hangingGap = 14;
-const hangingRowHeight = 44;
+const hangingRowHeight = 52;
 
 export type GraphItem = {
   muted?: boolean;
@@ -28,6 +28,7 @@ export type FacadePort = {
   offset: number;
 };
 export type GraphLink = {
+  anchor?: { for?: string[]; through?: string };
   label?: string;
   access?: string;
   muted?: boolean;

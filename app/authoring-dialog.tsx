@@ -13,6 +13,8 @@ import {
   TextField,
 } from "@mui/material";
 import type { Effect } from "./console-model";
+import { CodexHandlerButton } from "./codex-handler";
+import { useEffectName } from "./node-aliases";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
 
 export const creationLabels = {
@@ -36,7 +38,7 @@ function Choice({
 }: {
   label: string;
   value: string;
-  options: string[];
+  options: { value: string; label: string }[];
   change: (value: string) => void;
 }) {
   return (
@@ -49,8 +51,8 @@ function Choice({
       onChange={(e) => change(e.target.value)}
     >
       {options.map((o) => (
-        <MenuItem key={o} value={o}>
-          {o}
+        <MenuItem key={o.value} value={o.value} title={o.value}>
+          {o.label}
         </MenuItem>
       ))}
     </TextField>
@@ -69,6 +71,7 @@ export function AuthoringDialog({
   saved: (files: string[]) => void;
 }) {
   const base = useNamespaceBase();
+  const nameFor = useEffectName();
   const route = "/" + encodeURIComponent(ns) + "/authoring";
   const options = useWorkspace<Options>(route, 0);
   const [name, setName] = useState("");
@@ -237,7 +240,7 @@ export function AuthoringDialog({
                       <MenuItem value="">沿用现有驱动关系</MenuItem>
                       {entries.map((n) => (
                         <MenuItem key={n} value={n}>
-                          {n}
+                          {nameFor(n)}
                         </MenuItem>
                       ))}
                     </TextField>
@@ -282,7 +285,7 @@ export function AuthoringDialog({
                     ) : current ? (
                       <Choice
                         label="Effect 与方法角色"
-                        options={slots.map((s) => s.id)}
+                        options={slots.map(s => ({ value: s.id, label: nameFor(s.effect) + " · " + s.role }))}
                         value={current.id}
                         change={(s) => {
                           setSlot(s);
@@ -303,7 +306,7 @@ export function AuthoringDialog({
                       ...data.effects
                         .filter((e) => e.typing.kind !== "Middleware")
                         .map((e) => e.name),
-                    ]}
+                    ].map(value => ({ value, label: nameFor(value) }))}
                     change={setInput}
                   />
                 )}
@@ -326,6 +329,13 @@ export function AuthoringDialog({
                   value={expression}
                   onChange={(e) => setBody(e.target.value)}
                 />
+                <CodexHandlerButton namespace={ns} effect={kind === "asset" || newEffect ? producer.trim() : current?.effect || ""}
+                  role={kind === "asset" ? "parser" : newEffect ? "handler" : current?.role || "handler"}
+                  method={handler.trim()} onUse={setBody}
+                  proposed={kind === "asset" ? {name: producer.trim(), input, demands: [],
+                    typing: {kind: "Context", parser: handler.trim(), asset: {contract: name.trim(), type: representation.trim()}, require: readable, stream}}
+                    : newEffect ? {name: producer.trim(), input, demands: [], typing: {kind: "Excu", handler: handler.trim()}} : undefined}
+                  disabled={busy || !handler.trim() || (kind === "asset" || newEffect ? !producer.trim() : !current)} />
               </>
             )}
             {error && (
