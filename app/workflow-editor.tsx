@@ -12,7 +12,7 @@ import { Graph } from "./graph";
 import { CodexHandlerButton } from "./codex-handler";
 import { NodeMetadata } from "./node-metadata";
 import { useEffectName } from "./node-aliases";
-import { handlerRoles } from "./console-model";
+import { handlerRoles, workflowKindLabels } from "./console-model";
 import { workflowView } from "./chain-view";
 import type { Effect, Workflow } from "./console-model";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
@@ -39,8 +39,8 @@ function sourceCanvas(root: SourceNode) {
     let enclosing = parents;
     if (node.target) {
       const label = node.name
-        ? node.name + " · " + node.kind
-        : node.kind + " [" + path.join(", ") + "]";
+        ? node.name + " · " + workflowKindLabels[node.kind]
+        : workflowKindLabels[node.kind] + " [" + path.join(", ") + "]";
       enclosing = [...parents, { id: node.target, label, name: node.name }];
     }
     if (!path.length) branches.set("main", enclosing);
@@ -205,9 +205,9 @@ function BranchForm({
             value={composition}
             onChange={(e) => setComposition(e.target.value)}
           >
-            {["chain", "parallel", "alternative", "lifelong"].map((k) => (
-              <MenuItem key={k} value={k}>
-                {k}
+            {(["Chain", "Parallel", "Alternative", "Lifelong"] as const).map((kind) => (
+              <MenuItem key={kind} value={kind.toLowerCase()}>
+                {workflowKindLabels[kind]}
               </MenuItem>
             ))}
           </TextField>

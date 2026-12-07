@@ -33,7 +33,9 @@ import { AliasContext, nodeLabel, useNodeAliases } from "./node-aliases";
 import { MethodCards } from "./effect-detail-card";
 import { HandlerCode } from "./handler-code";
 import { DeclarationDetails, FacadeCards } from "./facade-cards";
-import { AssetPanel, PlanAssetPanel } from "./asset-panel";
+import { DeclarationAssetDetails, PlanAssetDetails } from "./asset-detail";
+import { AssetEditDialog } from "./asset-edit-dialog";
+import { PlanAssetPanel } from "./asset-panel";
 import { workflowView } from "./chain-view";
 import {
   consumerAncestors,
@@ -239,6 +241,8 @@ function Workbench({
   const [planRevision, setPlanRevision] = useState(0);
   const [selected, setSelected] = useState("");
   const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const [inspectedAsset, setInspectedAsset] = useState<string | null>(null);
+  const [editingAsset, setEditingAsset] = useState<string | null>(null);
   const [planSelection, setPlanSelection] = useState<{ namespace: string; names: string[] } | null>(null);
   const [symbol, setSymbol] = useState("");
   const [sourceTarget, setSourceTarget] = useState<SourceLocation>();
@@ -291,6 +295,10 @@ function Workbench({
     () => (plan.value ? planAssets(plan.value) : []),
     [plan.value],
   );
+  const facadeDetail = tab === "facade" && declaration?.cards.find(
+    (c): c is FacadeAsset => c.category === "asset" && c.label === inspectedAsset,
+  );
+  const planDetail = tab === "plan" && assets.find((a) => a.name === inspectedAsset);
   const ancestors = useMemo(
     () => consumerAncestors(plan.value?.chains ?? [], selected),
     [plan.value, selected],
@@ -304,7 +312,7 @@ function Workbench({
     if (tab === "facade" && declaration)
       return facadeGraph(declaration, selected, openDeclarationAsset);
     if (tab === "plan" && plan.value?.chains)
-      return planGraph(plan.value, ancestors, expanded);
+      return planGraph(plan.value, ancestors, expanded, assets);
     if (reportCanvas && tree) return workflowView(tree, selected);
     return null;
   }, [
@@ -315,6 +323,7 @@ function Workbench({
     selected,
     ancestors,
     expanded,
+    assets,
     tree,
     reportCanvas,
   ]);
@@ -329,6 +338,8 @@ function Workbench({
   function enterCreatedNamespace(name: string) {
     setSelected("");
     setOpenAsset(null);
+    setInspectedAsset(null);
+    setEditingAsset(null);
     setPlanSelection(null);
     setSourceTarget(undefined);
     setSearch("");
@@ -366,6 +377,8 @@ function Workbench({
       if (!id || id === "console")
         history.replaceState(history.state, "", "#plan");
       setOpenAsset(null);
+      setInspectedAsset(null);
+      if (id !== "facade") setEditingAsset(null);
       setPlanSelection(null);
       setSelected((previous) =>
         previous.startsWith("asset:") ? "" : previous,
@@ -397,10 +410,11 @@ function Workbench({
     });
   }
   function select(id: string, toggle = true) {
+    setInspectedAsset(null);
     if (tab === "facade" && id.startsWith("asset:")) {
       const next = toggle && openAsset === id ? "" : id;
       setOpenAsset(next || null);
-      setSelected(next);
+      setSelected("");
       setMethod("");
       return;
     }
@@ -417,6 +431,7 @@ function Workbench({
     setMethod("");
   }
   function toggleAsset(name: string) {
+    setInspectedAsset(null);
     setPlanSelection((previous) => {
       const names = previous?.namespace === ns ? previous.names : [];
       return {
@@ -424,8 +439,11 @@ function Workbench({
         names: names.includes(name) ? names.filter((selected) => selected !== name) : [...names, name],
       };
     });
-    if (!plan.value?.chains?.some((c) => c.effect === selected))
-      setSelected("");
+    setSelected("");
+  }
+  function editAsset(contract: string) {
+    if (tab !== "facade") location.hash = "facade";
+    setEditingAsset(contract);
   }
   return (
     <ThemeProvider theme={theme}>
@@ -488,6 +506,8 @@ function Workbench({
                   chooseNamespace(n);
                   setSelected("");
                   setOpenAsset(null);
+                  setInspectedAsset(null);
+                  setEditingAsset(null);
                   setPlanSelection(null);
                   setSymbol("");
                   setSourceTarget(undefined);
@@ -733,15 +753,17 @@ function Workbench({
                     view={view}
                     selected={selected}
                     selectLinks={!reportCanvas}
+                    fitThroughFirstAssetRow={tab === "facade"}
                     selectedAssetCount={tab === "plan" ? expanded.length : 0}
                     onSelect={select}
+                    onInspectAsset={tab === "facade" || tab === "plan" ? setInspectedAsset : undefined}
                     search={search}
                   />
-                  <GraphInspector
-                    title={tabs[tab]}
-                    close={() => setSelected("")}
+                  {(facadeDetail || planDetail || (current && current.kind !== "Asset")) && <GraphInspector
+                    title={facadeDetail || planDetail ? "资产详情" : tabs[tab]}
+                    close={() => { setInspectedAsset(null); setSelected(""); }}
                   >
-                    {current && current.kind !== "Asset" && (
+                    {!facadeDetail && !planDetail && current && current.kind !== "Asset" && (
                       <>
                         <div className="inspect-head">
                           <small>{current.kind}</small>
@@ -834,24 +856,31 @@ function Workbench({
                         )}
                       </>
                     )}
-                  </GraphInspector>
+                    {facadeDetail && facade.value && (
+                      <DeclarationAssetDetails
+                        asset={facadeDetail}
+                        facade={facade.value}
+                        select={(id) => select(id, false)}
+                        openFile={setSourceTarget}
+                        namespace={ns}
+                        onEdit={() => editAsset(facadeDetail.label)}
+                        editDisabled={!!drafts.size || !!command.result?.running}
+                      />
+                    )}
+                    {planDetail && plan.value && (
+                      <PlanAssetDetails asset={planDetail} snapshot={plan.value}
+                        onEdit={() => editAsset(planDetail.name)}
+                        editDisabled={!!drafts.size || !!command.result?.running} />
+                    )}
+                  </GraphInspector>}
                 </div>
-                {tab === "facade" && facade.value?.graph && (
-                  <AssetPanel
-                    namespace={ns}
-                    graph={facade.value.graph}
-                    expanded={openAsset}
-                    selected={selected}
-                    select={select}
-                  />
-                )}
                 {tab === "plan" && (
                   <PlanAssetPanel
-                    namespace={ns}
                     assets={assets}
                     ancestors={ancestors}
                     expanded={expanded}
                     toggle={toggleAsset}
+                    inspect={setInspectedAsset}
                   />
                 )}
               </div>
@@ -913,6 +942,16 @@ function Workbench({
                 saved(ns);
               }}
             />
+          )}
+          {editingAsset && ns && tab === "facade" && (
+            <AssetEditDialog key={ns + "/" + editingAsset} contract={editingAsset} ns={ns}
+              close={() => setEditingAsset(null)}
+              saved={(files) => {
+                setInspectedAsset(editingAsset);
+                setEditingAsset(null);
+                setNotice("已保存 " + files.join("、"));
+                saved(ns);
+              }} />
           )}
           {adding && adding !== "registration" && ns && (
             <AuthoringDialog

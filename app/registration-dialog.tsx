@@ -14,7 +14,7 @@ import {
   MenuItem,
   TextField,
 } from "@mui/material";
-import { declaredHandlers, type Facade } from "./console-model";
+import { declaredHandlers, workflowKindLabels, type Facade } from "./console-model";
 import { CodexHandlerButton } from "./codex-handler";
 import { useEffectName } from "./node-aliases";
 import { useNamespaceBase } from "./workspace-api";
@@ -423,12 +423,12 @@ export function RegistrationDialog({
               requested.map((a) => (
                 <small key={a.contract}>
                   {a.continuous
-                    ? `requests 启动或加入 ${nameFor("asset:" + a.contract)} 的会话，取当前一条供本次调用使用。`
+                    ? `requests 请求生产 ${nameFor("asset:" + a.contract)}。SDK 按访问声明和挂载位置确定供值方式。`
                     : `requests 将 ${nameFor("asset:" + a.contract)} 的生产入口作为本 effect 的前驱执行。`}
                 </small>
               ))}
             {allowDemands && demands.some((d) => d.startsWith("streams ")) && (
-              <small>streams 用于 lifelong 的末端，每条交付驱动一次。</small>
+              <small>在「{workflowKindLabels.Lifelong}」分支中，streams 指定要监听的资产。该资产每发布一次，就触发一次对应的消费链。</small>
             )}
             {allowDemands &&
               missing.map((a) => (
@@ -448,16 +448,14 @@ export function RegistrationDialog({
                     </Button>
                   }
                 >
-                  当前声明中没有请求 {nameFor("asset:" + a.contract)}。若它不是 alternative
-                  的判定资产，SDK 会报 Asset never requested。
+                  当前声明中没有请求 {nameFor("asset:" + a.contract)}。若它不是条件分支的判定资产，SDK 会报 Asset never requested。
                 </Alert>
               ))}
             {kind === "Context" &&
               !stream &&
               effects.find((e) => e.name === input)?.typing.kind === "Excu" && (
                 <small>
-                  普通 parser 由请求方驱动。alternative
-                  也可以用它判定候选；单独执行 Input 句柄不会发布这份资产。
+                  普通 parser 由请求方驱动。条件分支也可以用它判定候选；单独执行 Input 句柄不会发布这份资产。
                 </small>
               )}
             {failure && <Alert severity="error">{failure}</Alert>}

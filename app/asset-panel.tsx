@@ -1,143 +1,65 @@
-import { type ReactNode } from "react";
-import { Box, Layers3 } from "lucide-react";
-import { type FacadeGraph } from "./console-model";
-import { type PlanAsset } from "./workbench-graph";
+import { Info, Layers3 } from "lucide-react";
+import { assetUseLabels, type PlanAsset } from "./workbench-graph";
 import { useEffectName } from "./node-aliases";
-import { NodeMetadata } from "./node-metadata";
 import { assetId } from "./chain-view";
 
-function AssetBar({ label, count, children, details }: {
-  label: string;
-  count: number;
-  children: ReactNode;
-  details: ReactNode;
-}) {
-  return (
-    <section className="asset-panel" aria-label={label}>
-      <header className="asset-heading">
-        <Layers3 size={16} aria-hidden="true" />
-        <h2>资产</h2>
-        <span>{count}</span>
-      </header>
-      <div className="asset-list">{children}</div>
-      {details && <div className="production">{details}</div>}
-    </section>
-  );
-}
-
-function AssetButton({ id, name, representation, modes, open, pressed, onClick }: {
+function AssetButton({ id, name, representation, modes, pressed, onClick, inspect }: {
   id: string;
   name: string;
   representation?: string | null;
   modes: string[];
-  open?: boolean;
-  pressed?: boolean;
+  pressed: boolean;
   onClick: () => void;
+  inspect: () => void;
 }) {
   const nameFor = useEffectName();
-  const buttonClass = `asset-toggle${modes.length ? " demanded" : ""}`;
-  const caption = (
-    <span className="asset-name">
-      <strong title={name}>{nameFor(id)}</strong>
-      {representation && <small>{representation}</small>}
-      {!!modes.length && (
-        <span className="access-modes">
-          {[...new Set(modes)].map((mode) => <span key={mode}>{mode}</span>)}
-        </span>
-      )}
-    </span>
-  );
-  if (pressed !== undefined) return (
-    <label className={buttonClass}>
-      <input type="checkbox" checked={pressed} onChange={onClick} />
-      {caption}
-    </label>
-  );
   return (
-    <button type="button" className={buttonClass} aria-expanded={open} onClick={onClick}>
-      <Box size={16} aria-hidden="true" />{caption}
-    </button>
+    <div className={`asset-toggle${modes.length ? " demanded" : ""}`}>
+      <label className="asset-path-toggle">
+        <input type="checkbox" checked={pressed} onChange={onClick} />
+        <span className="asset-name">
+          <strong title={name}>{nameFor(id)}</strong>
+          {representation && <small>{representation}</small>}
+          {!!modes.length && (
+            <span className="access-modes">
+              {[...new Set(modes)].map((mode) => <span key={mode}>{mode}</span>)}
+            </span>
+          )}
+        </span>
+      </label>
+      <button type="button" className="asset-info-action" title="资产详情"
+        aria-label={`查看 ${name} 的资产详情`} onClick={inspect}>
+        <Info size={15} aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
-export function PlanAssetPanel({ namespace, assets, ancestors, expanded, toggle }: {
-  namespace: string;
+export function PlanAssetPanel({ assets, ancestors, expanded, toggle, inspect }: {
   assets: PlanAsset[];
   ancestors: Set<string>;
   expanded: PlanAsset[];
   toggle: (asset: string) => void;
+  inspect: (asset: string) => void;
 }) {
-  const nameFor = useEffectName();
   const included = new Set(expanded.map((asset) => asset.name));
   return (
-    <AssetBar label="生成图资产" count={assets.length} details={expanded.length > 0 && expanded.map((asset) => (
-      <section className="plan-asset-detail" key={asset.name}>
-        <h3 title={asset.name}>{nameFor(assetId(asset.name))}</h3>
-        <NodeMetadata namespace={namespace} name={assetId(asset.name)} />
-        {asset.continuous && <p>由会话交付</p>}
-        <dl>
-          {[...new Set(asset.uses.map((use) => use.access))].map((access) => (
-            <div key={access}>
-              <dt>{access}</dt>
-              <dd>{[...new Set(asset.uses.filter((use) => use.access === access)
-                .map((use) => use.reader))].map(nameFor).join("、")}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-    ))}>
-      {assets.map((asset) => (
-        <AssetButton key={asset.name} id={assetId(asset.name)} name={asset.name}
-          representation={asset.representation} pressed={included.has(asset.name)}
-          modes={asset.uses.filter((use) => ancestors.has(use.owner)).map((use) => use.access)}
-          onClick={() => toggle(asset.name)} />
-      ))}
-      {!assets.length && <p className="asset-empty">当前剧本没有资产依赖。</p>}
-    </AssetBar>
-  );
-}
-
-export function AssetPanel({ namespace, graph, selected, expanded, select }: {
-  namespace: string;
-  graph: FacadeGraph;
-  selected: string;
-  expanded: string | null;
-  select: (id: string) => void;
-}) {
-  const assets = graph.cards.filter((card) => card.category === "asset");
-  const active = assets.find((asset) => asset.id === expanded);
-  const uses = graph.edges.filter((edge) => edge.from === active?.id);
-  const nameFor = useEffectName();
-  return (
-    <AssetBar label="声明资产" count={assets.length} details={active && <>
-      <NodeMetadata namespace={namespace} name={active.id} />
-      <div>
-        <h3>声明的生产链</h3>
-        <ol>
-          {active.producerChain.map((name) => (
-            <li key={name}>
-              <button title={name} onClick={() => select(name)}>{nameFor(name)}</button>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <dl>
-        {["requests", "requires", "streams"].map((access) => (
-          <div key={access}>
-            <dt>{access}</dt>
-            <dd>{uses.filter((edge) => edge.access === access)
-              .map((edge) => nameFor(edge.to)).join("、") || "—"}</dd>
-          </div>
+    <section className="asset-panel" aria-label="生成图资产">
+      <header className="asset-heading">
+        <Layers3 size={16} aria-hidden="true" />
+        <h2>资产</h2>
+        <span>{assets.length}</span>
+      </header>
+      <div className="asset-list">
+        {assets.map((asset) => (
+          <AssetButton key={asset.name} id={assetId(asset.name)} name={asset.name}
+            representation={asset.representation} pressed={included.has(asset.name)}
+            modes={asset.uses.filter((use) => ancestors.has(use.reader) || use.owners.some((owner) => ancestors.has(owner)))
+              .flatMap((use) => assetUseLabels(use.relations, use.accesses))}
+            onClick={() => toggle(asset.name)} inspect={() => inspect(asset.name)} />
         ))}
-      </dl>
-    </>}>
-      {assets.map((asset) => (
-        <AssetButton key={asset.id} id={asset.id} name={asset.label}
-          representation={asset.representation} open={asset === active}
-          modes={graph.edges.filter((edge) => edge.from === asset.id && edge.to === selected)
-            .map((edge) => edge.access)}
-          onClick={() => select(asset.id)} />
-      ))}
-    </AssetBar>
+        {!assets.length && <p className="asset-empty">当前剧本没有资产依赖。</p>}
+      </div>
+    </section>
   );
 }

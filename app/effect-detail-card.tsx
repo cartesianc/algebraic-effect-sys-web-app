@@ -78,7 +78,7 @@ export function MethodCards({
                     {method}
                   </a>
                 ) : (
-                  "会话交付"
+                  "资产交付"
                 )}
                 {handler && (
                   <small>

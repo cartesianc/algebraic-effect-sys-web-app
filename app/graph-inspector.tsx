@@ -43,7 +43,7 @@ export function GraphInspector({
     <aside
       ref={panel}
       className="inspector"
-      aria-label={title + "详情"}
+      aria-label={title.endsWith("详情") ? title : title + "详情"}
       style={
         position
           ? {

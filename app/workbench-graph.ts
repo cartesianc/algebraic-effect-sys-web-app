@@ -1,5 +1,6 @@
 import {
   declaredHandlers,
+  type AssetRelation,
   type ConsumerChain,
   type FacadeAsset,
   type FacadeGraph,
@@ -7,11 +8,13 @@ import {
 } from "./console-model";
 import {
   assetId,
+  cardWidth,
+  contextAssetOffset,
   type GraphItem,
   type GraphLink,
   type GraphView,
 } from "./chain-view";
-import { routeFacade } from "./facade-routes";
+import { declarationPositions, routeFacade } from "./facade-routes";
 
 function card(
   id: string,
@@ -48,6 +51,26 @@ function levels(ids: string[], parents: Map<string, string[]>) {
   return rows;
 }
 
+// Reserve a single layout slot for the two independent production endpoints.
+function pairContextAssets(items: GraphItem[], links: GraphLink[], pairs: { context: GraphItem; asset: GraphItem }[]): GraphView {
+  const visible = new Map(items.map((item) => [item.id, item]));
+  const connectors: GraphLink[] = [];
+  for (const pair of pairs) {
+    const context = visible.get(pair.context.id);
+    const asset = visible.get(pair.asset.id);
+    const anchor = context ?? asset;
+    if (!anchor || (!context && !asset?.assetSelected)) continue;
+    const position = { x: anchor.x, y: anchor.y };
+    visible.set(pair.context.id, { ...pair.context, ...context, ...position, pairedWith: pair.asset.id });
+    visible.set(pair.asset.id, { ...pair.asset, ...asset, ...position, pairedWith: pair.context.id });
+    connectors.push({ from: pair.context.id, to: pair.asset.id, production: !!(context?.production || asset?.production), lateral: true, type: "straight" });
+  }
+  return {
+    items: [...visible.values()],
+    links: [...links.filter(({ from, to }) => !(visible.get(from)?.kind === "Context" && visible.get(from)?.pairedWith === to)), ...connectors],
+  };
+}
+
 export function facadeGraph(
   graph: FacadeGraph,
   selected: string,
@@ -70,22 +93,9 @@ export function facadeGraph(
   );
   // A producer may itself demand the open asset. Show that endpoint without opening its own asset.
   for (const edge of demands) visible.add(edge.to);
-  const inputs = graph.edges.filter(
-    (e) => e.access === "input" && visible.has(e.from) && visible.has(e.to),
-  );
-  const parents = new Map<string, string[]>();
-  for (const edge of inputs) parents.set(edge.to, [edge.from]);
-  const cards = graph.cards.filter((c) => visible.has(c.id));
-  const rows = levels(
-    cards.filter((c) => c.category !== "asset").map((c) => c.id),
-    parents,
-  );
-  const assetRow = 1 + Math.max(0, ...rows.values());
-  const lanes = new Map<number, number>();
-  const items = cards.map((c) => {
-    const row = c.category === "asset" ? assetRow : rows.get(c.id)!;
-    const lane = lanes.get(row) ?? 0;
-    lanes.set(row, lane + 1);
+  const positions = declarationPositions(graph);
+  const items = graph.cards.map((c) => {
+    const { x, y } = positions.get(c.id)!;
     const detail =
       c.category === "effect"
         ? c.bindings.map((b) => b.name).join(" · ")
@@ -93,38 +103,104 @@ export function facadeGraph(
           ? (c.representation ?? "")
           : "";
     return {
-      ...card(c.id, c.kind, lane, row, detail),
+      ...card(c.id, c.kind, x, y, detail),
       label: c.label,
       production: producing.has(c.id),
+      ...(c.category === "asset" && { assetSelected: c.id === asset?.id }),
     };
   });
-  const links: GraphLink[] = [...inputs, ...demands].map((edge) => ({
-    ...edge,
-    label: edge.access === "input" ? undefined : edge.access,
-    production:
-      edge.access === "input" &&
-      producing.has(edge.from) &&
-      producing.has(edge.to),
-  }));
-  const provider = asset?.producerChain.at(-1);
-  if (asset && provider)
-    links.push({
-      from: provider,
-      to: asset.id,
-      label: "产出",
-      production: true,
-    });
-  return routeFacade(items, links);
+  const byId = new Map(graph.cards.map((item) => [item.id, item]));
+  const isProducerOnly = (id: string) => {
+    const c = byId.get(id);
+    return c?.category === "effect" && c.productionOnly;
+  };
+  const links: GraphLink[] = [];
+  const reads = new Map<string, GraphLink>();
+  for (const edge of graph.edges) {
+    if (edge.access === "input") {
+      const production = producing.has(edge.to) && (edge.from === "Root" || producing.has(edge.from));
+      links.push({ ...edge, production, inChain: !isProducerOnly(edge.from) && !isProducerOnly(edge.to) });
+    } else {
+      const key = JSON.stringify([edge.from, edge.to]);
+      const existing = reads.get(key);
+      if (existing) existing.label += " · " + edge.access;
+      else {
+        const link = { ...edge, label: edge.access };
+        reads.set(key, link);
+        links.push(link);
+      }
+    }
+  }
+  const cells = new Map<string, GraphItem>(items.map(c => [c.id, c]));
+  for (const entry of graph.cards) {
+    if (entry.category !== "asset") continue;
+    const context = cells.get(entry.producerChain.at(-1) ?? "");
+    if (context?.kind !== "Context") continue;
+    const output = cells.get(entry.id)!;
+    const lateral = context.y === output.y && context.x === output.x;
+    if (lateral) {
+      context.pairedWith = output.id;
+      output.pairedWith = context.id;
+    }
+    links.push({ from: context.id, to: output.id, access: "produces", production: true, lateral, type: "straight" });
+  }
+  const layout = routeFacade([...cells.values()], links);
+  const highlighted = new Set(producing);
+  if (asset) {
+    highlighted.add(asset.id);
+    for (const edge of demands) {
+      highlighted.add(edge.from);
+      highlighted.add(edge.to);
+    }
+    for (const link of links) if (link.production && (link.access === "input" || link.to === asset.id)) highlighted.add(link.from);
+  }
+  return {
+    items: layout.items.filter(item => visible.has(item.id)).map(item => ({
+      ...item,
+      muted: !!asset && !highlighted.has(item.id),
+      pairedWith: item.pairedWith && visible.has(item.pairedWith) ? item.pairedWith : undefined,
+      ...(item.kind === "Asset" && { assetSelected: item.id === asset?.id }),
+    })),
+    links: layout.links.filter(link =>
+      visible.has(link.from) && visible.has(link.to) &&
+      (link.access === "input" || (link.access === "produces" && link.to === asset?.id) ||
+        link.from === asset?.id || link.to === selected))
+      .map(link => ({ ...link, muted: !!asset && (!highlighted.has(link.from) || !highlighted.has(link.to)) }))
+      .sort((a, b) => Number(!!a.production) - Number(!!b.production)),
+  };
 }
 
 type Branch = ConsumerChain["branches"][number];
+export type AssetUse = {
+  reader: string;
+  owners: string[];
+  accesses: string[];
+  relations: AssetRelation[];
+};
 export type PlanAsset = {
   name: string;
+  context?: string;
   production?: { anchor: string | null; steps: string[] };
   representation?: string;
-  continuous: boolean;
-  uses: { reader: string; access: string; owner: string }[];
+  uses: AssetUse[];
 };
+
+const modeLabels = {
+  onPublish: "每次发布都触发",
+  onChange: "值变化才触发",
+  collect: "运行来源至结束",
+  delivered: "读取本次交付",
+  history: "读取历史",
+  latest: "读取当前值",
+  await: "缺值时可等待并行发布",
+} satisfies Record<AssetRelation["mode"], string>;
+
+export function assetUseLabels(relations: AssetRelation[], accesses: string[] = []) {
+  const modes = new Set(relations.map((r) => r.mode));
+  const labels = Object.entries(modeLabels).filter(([mode]) => modes.has(mode as AssetRelation["mode"]))
+    .map(([, label]) => label);
+  return [...labels, ...accesses.filter((access) => !relations.some((r) => r.access === access))];
+}
 
 export function planAssets(data: Snapshot): PlanAsset[] {
   const effects = new Map(
@@ -132,8 +208,8 @@ export function planAssets(data: Snapshot): PlanAsset[] {
   );
   const providers = new Map(
     data.registrations.flatMap(({ effect }) =>
-      effect.typing.asset
-        ? [[effect.typing.asset.contract, effect.typing] as const]
+      effect.typing.kind === "Context" && effect.typing.asset
+        ? [[effect.typing.asset.contract, effect] as const]
         : [],
     ),
   );
@@ -142,23 +218,25 @@ export function planAssets(data: Snapshot): PlanAsset[] {
     name: string,
     reader: string,
     access: string,
-    owner: string,
+    owner: string | null,
   ) {
     const provider = providers.get(name);
-    const asset = assets.get(name) ?? {
+    const asset: PlanAsset = assets.get(name) ?? {
       name,
+      context: provider?.name,
       production: data.assetSources?.[name],
-      representation: provider?.asset?.type,
-      continuous: provider?.stream === true,
+      representation: provider?.typing.asset?.type,
       uses: [],
     };
-    if (
-      !asset.uses.some(
-        (u) => u.reader === reader && u.access === access && u.owner === owner,
-      )
-    )
-      asset.uses.push({ reader, access, owner });
+    let use = asset.uses.find((item) => item.reader === reader);
+    if (!use) {
+      use = { reader, accesses: [], owners: [], relations: [] };
+      asset.uses.push(use);
+    }
+    if (owner && !use.owners.includes(owner)) use.owners.push(owner);
+    if (!use.accesses.includes(access)) use.accesses.push(access);
     assets.set(name, asset);
+    return use;
   }
   function reads(reader: string, owner: string) {
     for (const d of effects.get(reader)?.demands ?? [])
@@ -171,6 +249,10 @@ export function planAssets(data: Snapshot): PlanAsset[] {
       recordUse(b.asset, b.feeds ?? c.effect, b.via, c.effect);
       if (!b.session) for (const step of b.steps) reads(step, c.effect);
     }
+  }
+  for (const relation of data.assetRelations ?? []) {
+    const use = recordUse(relation.asset, relation.reader, relation.access, null);
+    use.relations.push(relation);
   }
   return [...assets.values()];
 }
@@ -225,8 +307,10 @@ export function planGraph(
   data: Snapshot,
   ancestors: Set<string>,
   expanded: PlanAsset[],
+  assets = planAssets(data),
 ): GraphView {
   const chains = data.chains ?? [];
+  const assetsByName = new Map(assets.map((asset) => [asset.name, asset]));
   const effects = new Map(
     data.registrations.map(({ effect }) => [effect.name, effect]),
   );
@@ -283,7 +367,6 @@ export function planGraph(
   }
   const sideStart = Math.max(1, ...widths.values()) * 270;
   const occupied = new Set<number>();
-  const deliveries = new Set<string>();
   function nextRow(y: number) {
     while (occupied.has(y)) y += 110;
     return y;
@@ -337,15 +420,21 @@ export function planGraph(
     );
     const recipient = b.feeds ?? owner;
     if (b.feeds) sideCard(recipient, column, y);
-    deliveries.add(JSON.stringify([b.asset, recipient, b.via]));
+    const use = assetsByName.get(b.asset)?.uses.find((u) => u.reader === recipient);
+    if (use) delivery(b.asset, use);
+  }
+  // One line per asset and reader, even when several mounts or accesses connect them.
+  function delivery(asset: string, use: AssetUse) {
+    const mode = use.relations.find((r) => r.mode === "onPublish" || r.mode === "onChange")?.mode
+      ?? use.relations[0]?.mode;
     edge(
       {
-        from: assetId(b.asset),
-        to: recipient,
-        access: b.via,
+        from: assetId(asset),
+        to: use.reader,
+        access: use.accesses[0],
         lateral: true,
-        label: b.session ? "会话" : b.via,
-        session: b.session,
+        label: assetUseLabels(use.relations, use.accesses).join(" · "),
+        assetMode: mode,
       },
       true,
     );
@@ -355,40 +444,41 @@ export function planGraph(
   for (const asset of expanded) {
     const branches = planBranches(chains, asset.name);
     if (asset.production && !branches.some(({ branch }) => branch.asset === asset.name && !branch.session)) {
-      production(asset.name, asset.production.anchor, asset.production.steps, asset.uses[0]?.owner ?? "Root");
+      production(asset.name, asset.production.anchor, asset.production.steps, asset.uses[0]?.owners[0] ?? "Root");
     }
     for (const { owner, branch } of branches) showBranch(owner, branch);
     const id = assetId(asset.name);
     for (const u of asset.uses) {
-      if (deliveries.has(JSON.stringify([asset.name, u.reader, u.access])))
-        continue;
-      // Passive reads and stream deliveries have no producer invocation in this entry.
-      const y = nextRow(cards.get(u.owner)?.y ?? 0);
+      const y = nextRow(cards.get(u.owners[0] ?? u.reader)?.y ?? 0);
       sideCard(id, 0, y);
       sideCard(u.reader, 1, y);
-      edge(
-        {
-          from: id,
-          to: u.reader,
-          access: u.access,
-          label: u.access,
-          lateral: true,
-        },
-        true,
-      );
+      delivery(asset.name, u);
     }
   }
-  return {
-    items: [...cards.values()].map((item) => ({
+  const pairs = [...effects.values()].flatMap((effect) => {
+    const asset = effect.typing.asset;
+    if (effect.typing.kind !== "Context" || !asset) return [];
+    return [{ context: card(effect.name, "Context", 0, 0, declaredHandlers(effect).join(" · ")),
+      asset: { ...card(assetId(asset.contract), "Asset", 0, 0, asset.type), assetSelected: selectedAssets.has(assetId(asset.contract)) } }];
+  });
+  const paired = pairContextAssets([...cards.values()].map((item) => ({
       ...item,
       ...(item.id.startsWith("asset:") && { assetSelected: selectedAssets.has(item.id) }),
       muted: !!focused.size && !focused.has(item.id),
-    })),
-    links: [...edges].map(([key, link]) => ({
+    })), [...edges].map(([key, link]) => ({
       ...link,
       muted: !!focused.size && !focusedEdges.has(key),
-    })),
-  };
+    })), pairs);
+  const byId = new Map(paired.items.map(item => [item.id, item]));
+  const nextX = new Map<number, number>();
+  for (const item of paired.items.toSorted((a, b) => a.x - b.x)) {
+    if (item.pairedWith && item.kind === "Asset") continue;
+    item.x = Math.max(item.x, nextX.get(item.y) ?? 0);
+    const asset = item.pairedWith && byId.get(item.pairedWith);
+    if (asset) asset.x = item.x + contextAssetOffset;
+    nextX.set(item.y, (asset ? asset.x : item.x) + cardWidth + 24);
+  }
+  return paired;
 }
 
 export function scriptSteps(data: Snapshot, method: string) {

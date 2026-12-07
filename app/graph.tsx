@@ -18,8 +18,8 @@ import {
   type Edge,
   type EdgeProps,
 } from "@xyflow/react";
-import { ChevronDown, Pencil, Shield } from "lucide-react";
-import { styleOf } from "./console-model";
+import { ChevronDown, Info, Pencil, Shield } from "lucide-react";
+import { styleOf, workflowKindLabels } from "./console-model";
 import { nodeLabel, useEffectName } from "./node-aliases";
 import { CardLock } from "./node-metadata";
 import {
@@ -46,10 +46,12 @@ type CardData = {
   production?: boolean;
   inChain?: boolean;
   assetSelected?: boolean;
+  pairedWith?: string;
   ports: string[];
   facadePorts?: (FacadePort & { type: "source" | "target" })[];
   detail?: string;
   editing?: boolean;
+  inspectAsset?: (contract: string) => void;
 };
 type CardNode = Node<CardData, "effect" | "entry">;
 type HangingNode = Node<
@@ -58,7 +60,7 @@ type HangingNode = Node<
 >;
 type CanvasNode =
   CardNode | HangingNode | Node<Record<string, never>, "junction">;
-function GraphCard({ data, type }: NodeProps<CardNode>) {
+function GraphCard({ data, type, id }: NodeProps<CardNode>) {
   const interactive = type === "effect" || data.editing;
   const [Icon, color, bg] = styleOf(data.kind);
   return (<>
@@ -106,7 +108,7 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
           type={type}
           position={position}
           isConnectable={false}
-          style={{ visibility: data.ports.includes(id) ? "visible" : "hidden" }}
+          style={{ visibility: data.ports.includes(id) ? "visible" : "hidden", top: data.pairedWith ? cardHeight / 2 : undefined }}
         />
       ))}
       {data.facadePorts?.map(({ id, type, side, offset }) => (
@@ -126,7 +128,7 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
         <div>
           <div className="node-caption">
             <small title={data.caption}>{data.caption}</small>
-            {data.editing ? <Pencil size={13} className="chevron" /> : interactive && <ChevronDown size={13} className="chevron" />}
+            {data.editing ? <Pencil size={13} className="chevron" /> : interactive && !data.inspectAsset && <ChevronDown size={13} className="chevron" />}
           </div>
           <strong title={interactive ? data.registeredName ?? data.label : undefined}>
             {data.label}
@@ -135,6 +137,16 @@ function GraphCard({ data, type }: NodeProps<CardNode>) {
       </div>
       {data.active && <div className="node-detail">{data.detail}</div>}
     </div>
+    {data.inspectAsset && (
+      <button type="button" className="asset-info-action graph-asset-info nodrag nopan"
+        aria-label={`查看 ${data.registeredName} 的资产详情`} title="资产详情"
+        onClick={(event) => {
+          event.stopPropagation();
+          data.inspectAsset?.(id.slice("asset:".length));
+        }}>
+        <Info size={15} aria-hidden="true" />
+      </button>
+    )}
     {data.cardKey && <span className="graph-translation-lock"><CardLock name={data.cardKey} /></span>}
   </>);
 }
@@ -210,7 +222,7 @@ function WorkflowEdge({
     path = `M ${sourceX} ${titleTop + scopeTitleHeight + 4} V ${targetY}`;
   return (
     <Tooltip
-      title={data.relation}
+      title={workflowKindLabels[data.relation]}
       placement="top"
       followCursor={!focused}
       disableInteractive
@@ -218,7 +230,7 @@ function WorkflowEdge({
       <g
         tabIndex={0}
         role="img"
-        aria-label={data.relation}
+        aria-label={workflowKindLabels[data.relation]}
         className="workflow-wire"
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -279,7 +291,20 @@ function FacadeEdge({
     />
   );
 }
-const edgeTypes = { workflow: WorkflowEdge, facade: FacadeEdge };
+function BindingEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, style }: EdgeProps) {
+  return <BaseEdge id={id} path={`M ${sourceX} ${sourceY} L ${targetX} ${targetY}`}
+    markerEnd={markerEnd} style={style} />;
+}
+const edgeTypes = { workflow: WorkflowEdge, facade: FacadeEdge, binding: BindingEdge };
+const assetLines = {
+  onPublish: { color: "#176e5b", dash: undefined },
+  onChange: { color: "#80508a", dash: "8 3 2 3" },
+  delivered: { color: "#516775", dash: "2 4" },
+  history: { color: "#345d91", dash: "6 3" },
+  latest: { color: "#516775", dash: "2 4" },
+  await: { color: "#516775", dash: "6 3" },
+  collect: { color: "#7b5b27", dash: "8 3" },
+};
 const initialFitRatio = 0.87;
 const initialFit = {
   padding: `${(1 - initialFitRatio) * 50}%`,
@@ -311,7 +336,9 @@ export function Graph({
   selectLinks,
   onSelect,
   onEdit,
+  onInspectAsset,
   search,
+  fitThroughFirstAssetRow = false,
   selectedAssetCount = 0,
 }: {
   view: GraphView;
@@ -319,10 +346,17 @@ export function Graph({
   selectLinks: boolean;
   onSelect: (id: string) => void;
   onEdit?: (id: string, anchor: Element) => void;
+  onInspectAsset?: (contract: string) => void;
   search: string;
+  fitThroughFirstAssetRow?: boolean;
   selectedAssetCount?: number;
 }) {
   const nameFor = useEffectName();
+  const [openingFit] = useState(() => {
+    if (!fitThroughFirstAssetRow) return initialFit;
+    const firstRow = Math.min(...view.items.filter(item => item.kind === "Asset").map(item => item.y));
+    return { ...initialFit, nodes: view.items.filter(item => item.y <= firstRow).map(({ id }) => ({ id })) };
+  });
   const { nodes, edges } = useMemo(() => {
     const ports = new Map(
       view.items.map((item) => [item.id, new Set<string>()]),
@@ -334,14 +368,18 @@ export function Graph({
         [] as NonNullable<CardData["facadePorts"]>,
       ]),
     );
-    const columns = new Map(view.items.map((item) => [item.id, item.x]));
+    const byId = new Map(view.items.map((item) => [item.id, item]));
     const edges: Edge[] = view.links.map((link) => {
       const { from, to, shared, production, inChain, type, relation, route } =
         link;
       const reverse =
-        link.lateral && (columns.get(from) ?? 0) > (columns.get(to) ?? 0);
-      const sourceHandle = reverse ? "source-left" : "right";
-      const targetHandle = reverse ? "target-right" : "left";
+        link.lateral && (byId.get(from)?.x ?? 0) > (byId.get(to)?.x ?? 0);
+      const sourceItem = byId.get(from), targetItem = byId.get(to);
+      const connector = sourceItem?.kind === "Context" && sourceItem.pairedWith === to;
+      const sourceHandle = !connector && sourceItem?.pairedWith && (sourceItem.kind === "Asset") === !!reverse
+        ? "source" : reverse ? "source-left" : "right";
+      const targetHandle = !connector && targetItem?.pairedWith && (targetItem.kind === "Context") === !!reverse
+        ? "target" : reverse ? "target-right" : "left";
       if (route) {
         facadePorts.get(from)!.push({ ...route.source, type: "source" });
         facadePorts.get(to)!.push({ ...route.target, type: "target" });
@@ -354,7 +392,8 @@ export function Graph({
         ? ["anchor", ...(link.anchor.for ?? []).map(name => nameFor("asset:" + name)),
             link.anchor.through && nameFor(link.anchor.through)].filter(Boolean).join(" · ")
         : link.label;
-      const color = inChain
+      const assetLine = link.assetMode && assetLines[link.assetMode];
+      const color = assetLine ? assetLine.color : inChain && !production
         ? "#386f9b"
         : shared || production
           ? "#08735b"
@@ -368,20 +407,20 @@ export function Graph({
             from,
             to,
             link.request,
-            link.session,
             link.access,
             link.label,
           ]),
         source: from,
         target: to,
-        ...(link.lateral && { sourceHandle, targetHandle }),
+        ...(link.lateral && { sourceHandle: sourceHandle === "source" ? undefined : sourceHandle,
+          targetHandle: targetHandle === "target" ? undefined : targetHandle }),
         ...(route && {
           sourceHandle: route.source.id,
           targetHandle: route.target.id,
         }),
-        type: route ? "facade" : relation ? "workflow" : (type ?? "smoothstep"),
+        type: connector ? "binding" : route ? "facade" : relation ? "workflow" : (type ?? "smoothstep"),
         ...((link.request || link.label) && {
-          label: label ?? (link.session ? "会话" : "requests"),
+          label: label ?? link.request,
           ariaLabel: `${from} → ${to} · ${label ?? link.request}`,
           labelStyle: {
             fill: route && !active && !production ? "#4b616c" : color,
@@ -398,10 +437,10 @@ export function Graph({
         pathOptions: { borderRadius: 5, offset: 12, stepPosition: 0 },
         style: {
           stroke: color,
-          strokeWidth: shared || production || inChain ? 3 : active ? 2.5 : 1.5,
+          strokeWidth: 1.5,
           opacity: link.muted ? 0.22 : 1,
-          strokeDasharray:
-            link.session || link.access === "streams"
+          strokeDasharray: assetLine ? assetLine.dash :
+            link.access === "streams"
               ? "2 4"
               : link.access === "requires"
                 ? "3 5"
@@ -415,9 +454,10 @@ export function Graph({
       };
     });
     const needle = search.trim().toLowerCase();
-    const nodes: CanvasNode[] = view.items.map((item) => {
+    const nodes: CanvasNode[] = view.items.map((item): CardNode => {
       const label = nodeLabel(item, nameFor);
-      const active = item.id === selected;
+      const peer = item.pairedWith ? byId.get(item.pairedWith) : undefined;
+      const active = item.id === selected && item.assetSelected === undefined;
       const height = active ? expandedCardHeight : cardHeight;
       const routedPorts = facadePorts.get(item.id)!;
       return {
@@ -427,7 +467,7 @@ export function Graph({
         width: cardWidth,
         height,
         ...(routedPorts.length > 0 && {
-          handles: routedPorts.map(({ id, type, side, offset }) => ({
+          handles: [...routedPorts.map(({ id, type, side, offset }) => ({
             id,
             type,
             position: side === "top" ? Position.Top : Position.Bottom,
@@ -435,13 +475,20 @@ export function Graph({
             y: (side === "top" ? 0 : height) - 3,
             width: 6,
             height: 6,
-          })),
+          })), ...(peer ? [{
+            id: item.kind === "Asset" ? "left" : "right",
+            type: item.kind === "Asset" ? "target" as const : "source" as const,
+            position: item.kind === "Asset" ? Position.Left : Position.Right,
+            x: (item.kind === "Asset" ? 0 : cardWidth) - 3, y: cardHeight / 2 - 3,
+            width: 6, height: 6,
+          }] : [])],
         }),
         ariaLabel: label,
         data: {
           ...item,
           label,
           registeredName: item.label,
+          inspectAsset: item.kind === "Asset" ? onInspectAsset : undefined,
           cardKey: item.id.startsWith("asset:") ? item.id : item.label,
           editing: !!onEdit,
           active,
@@ -449,7 +496,8 @@ export function Graph({
           facadePorts: routedPorts,
           dim:
             item.muted ||
-            (!!needle && ![item.label, label].some(n => n.toLowerCase().includes(needle))),
+            (!!needle && ![item.label, label, ...(peer ? [peer.label, nodeLabel(peer, nameFor)] : [])]
+              .some(n => n.toLowerCase().includes(needle))),
         },
       };
     });
@@ -504,7 +552,7 @@ export function Graph({
       });
     }
     return { nodes, edges };
-  }, [view, selected, selectLinks, search, onEdit, nameFor]);
+  }, [view, selected, selectLinks, search, onEdit, onInspectAsset, nameFor]);
   return (
     <ReactFlow<CanvasNode>
       nodes={nodes}
@@ -512,7 +560,7 @@ export function Graph({
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       fitView
-      fitViewOptions={initialFit}
+      fitViewOptions={openingFit}
       minZoom={0.12}
       maxZoom={2.5}
       nodesDraggable={false}
@@ -538,7 +586,7 @@ export function Graph({
             className="workflow-scope-label"
             style={{ left: x, top: y }}
           >
-            lifelong 作用域
+            {workflowKindLabels.Lifelong}
           </span>
         ))}
       </ViewportPortal>

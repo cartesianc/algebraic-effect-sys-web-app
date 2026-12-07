@@ -33,6 +33,17 @@ export type Effect = {
   };
   demands: { access: string; contract: string }[];
 };
+// A representation type of Types.hs in the SDK's fixed form: one constructor, fields that
+// are base fields or other types of the module. Field types are normalized (FilePath is String).
+export type AssetType = {
+  name: string;
+  constructor: string;
+  newtype: boolean;
+  record: boolean;
+  fields: { name: string | null; type: string }[];
+  line: number;
+  endLine: number;
+};
 export type Workflow = {
   path: number[];
   kind: "Node" | "Chain" | "Parallel" | "Alternative" | "Lifelong";
@@ -42,6 +53,13 @@ export type Workflow = {
   hanging?: { hook: string; target: string }[];
   children: Workflow[];
 };
+export const workflowKindLabels = {
+  Node: "节点",
+  Chain: "串行",
+  Parallel: "并行",
+  Alternative: "条件分支",
+  Lifelong: "持续监听",
+} satisfies Record<Workflow["kind"], string>;
 export type EntryStep = {
   kind: "requests" | "input" | "session" | "anchor";
   for?: string[];
@@ -53,10 +71,20 @@ export type RawStep = {
   method: string;
   effect: string | null;
 };
+export type AssetRelation = {
+  asset: string;
+  reader: string;
+  access: "streams" | "requests" | "requires" | "derive" | "callback";
+  mode: "onPublish" | "onChange" | "collect" | "history" | "latest" | "delivered" | "await";
+  path: number[];
+  scope: number[] | null;
+};
 export type Snapshot = {
   source?: "prototype";
+  assetRelations?: AssetRelation[];
   assetSources?: Record<string, { anchor: string | null; steps: string[] }>;
   chains?: ConsumerChain[];
+  types?: AssetType[];
   namespace: string;
   analyzedAt: string;
   registrations: { effect: Effect }[];
@@ -99,6 +127,8 @@ export type Facade = {
   files: string[];
   error?: string;
   registrations: { effect: Effect; range?: number[] }[];
+  types?: AssetType[];
+  typesRevision?: string;
   graph?: FacadeGraph;
 };
 export type SourceLocation = {

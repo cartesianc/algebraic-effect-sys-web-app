@@ -12,7 +12,9 @@ import {
   MenuItem,
   TextField,
 } from "@mui/material";
-import type { Effect } from "./console-model";
+import type { AssetType, Effect } from "./console-model";
+import { parserDraft } from "./asset-structure";
+import { AssetTypeForm, chosenType, hasTypeProblems, initialTypeChoice, type TypeChoice } from "./asset-type-form";
 import { CodexHandlerButton } from "./codex-handler";
 import { useEffectName } from "./node-aliases";
 import { request, useNamespaceBase, useWorkspace } from "./workspace-api";
@@ -27,7 +29,9 @@ type Options = {
   revision: string;
   effects: Effect[];
   implemented: string[];
-  types: string[];
+  representations: string[];
+  fieldTypes: string[];
+  localTypes: AssetType[];
 };
 
 function Choice({
@@ -78,8 +82,7 @@ export function AuthoringDialog({
   const [producer, setProducer] = useState("");
   const [method, setMethod] = useState("");
   const [body, setBody] = useState<string | null>(null);
-  const [representation, setRepresentation] = useState("String");
-  const [fields, setFields] = useState("String");
+  const [typeChoice, setTypeChoice] = useState<TypeChoice>(initialTypeChoice);
   const [input, setInput] = useState("Root");
   const [requester, setRequester] = useState<string | null>(null);
   const [stream, setStream] = useState(false);
@@ -110,30 +113,25 @@ export function AuthoringDialog({
     data?.effects
       .filter((e) => ["Excu", "Scoped"].includes(e.typing.kind))
       .map((e) => e.name) ?? [];
-  const isNewType = !!data && !data.types.includes(representation.trim());
-  const fieldTypes = fields
-    .split(",")
-    .map((v) => v.trim())
-    .filter(Boolean);
+  const local = data?.localTypes ?? [];
+  const chosen = chosenType(typeChoice, local);
+  // An asset's Context and parser default to names derived from the contract.
+  const contract = name.trim();
+  const derivedProducer = kind === "asset" && contract ? contract + "Parser" : "";
+  const derivedParser = kind === "asset" && contract ? "parse" + contract : "";
+  const producerName = producer.trim() || derivedProducer;
+  const handler =
+    kind === "handler" && !newEffect && current?.method
+      ? current.method
+      : method.trim() || derivedParser;
   const defaultExpr =
     kind === "asset"
-      ? representation === "String"
-        ? 'pure ""'
-        : representation === "[String]"
-          ? "pure []"
-          : isNewType &&
-              fieldTypes.length &&
-              fieldTypes.every((t) => ["String", "[String]"].includes(t))
-            ? `pure (${representation} ${fieldTypes.map((t) => (t === "String" ? '""' : "[]")).join(" ")})`
-            : ""
+      ? parserDraft(chosen, handler, input === "Root", local)
       : newEffect || current?.role === "handler"
         ? "rawoutput []"
         : "";
   const expression = body ?? defaultExpr;
-  const handler =
-    kind === "handler" && !newEffect && current?.method
-      ? current.method
-      : method;
+  const typeInvalid = kind === "asset" && hasTypeProblems(typeChoice, local);
   const textField = (
     label: string,
     value: string,
@@ -158,10 +156,12 @@ export function AuthoringDialog({
       if (kind === "asset") {
         document = {
           kind,
-          contract: name.trim(),
-          representation: representation.trim(),
-          fields: isNewType ? fieldTypes : [],
-          producer: producer.trim(),
+          contract,
+          representation: chosen.representation,
+          fields: typeChoice.mode === "new"
+            ? typeChoice.fields.map((f) => ({ name: typeChoice.record ? f.name.trim() : null, type: f.type }))
+            : [],
+          producer: producerName,
           parser: handler.trim(),
           body: expression,
           input,
@@ -195,7 +195,7 @@ export function AuthoringDialog({
     }
   }
   return (
-    <Dialog open fullWidth maxWidth="sm" onClose={busy ? undefined : close}>
+    <Dialog open fullWidth maxWidth={kind === "asset" ? "md" : "sm"} onClose={busy ? undefined : close}>
       <form onSubmit={submit}>
         <DialogTitle>新建{creationLabels[kind]}</DialogTitle>
         <DialogContent dividers>
@@ -207,29 +207,23 @@ export function AuthoringDialog({
                 {kind === "asset" && (
                   <>
                     {textField("资产契约名", name, setName)}
+                    <AssetTypeForm
+                      value={typeChoice}
+                      change={setTypeChoice}
+                      representations={data.representations}
+                      fieldTypes={data.fieldTypes}
+                      local={local}
+                      disabled={busy}
+                    />
                     <TextField
                       size="small"
-                      required
-                      label="表示类型"
-                      value={representation}
-                      slotProps={{
-                        htmlInput: { list: "asset-representations" },
-                      }}
-                      onChange={(e) => setRepresentation(e.target.value)}
-                      helperText="选择已有类型，或输入要在 Types.hs 中定义的新类型。"
+                      label="生产 Context 名称"
+                      value={producer}
+                      placeholder={derivedProducer}
+                      helperText={derivedProducer && !producer.trim() ? `留空时使用 ${derivedProducer}` : undefined}
+                      onChange={(e) => setProducer(e.target.value)}
+                      slotProps={{ inputLabel: { shrink: true } }}
                     />
-                    <datalist id="asset-representations">
-                      {data.types.map((t) => (
-                        <option key={t} value={t} />
-                      ))}
-                    </datalist>
-                    {isNewType &&
-                      textField(
-                        "构造器字段类型（按顺序，用逗号分隔）",
-                        fields,
-                        setFields,
-                      )}
-                    {textField("生产 Context 名称", producer, setProducer)}
                     <TextField
                       select
                       size="small"
@@ -313,8 +307,11 @@ export function AuthoringDialog({
                 <TextField
                   size="small"
                   label={kind === "asset" ? "Parser 方法名" : "Handler 方法名"}
-                  required
-                  value={handler}
+                  required={kind !== "asset"}
+                  value={kind === "handler" && !newEffect && current?.method ? current.method : method}
+                  placeholder={derivedParser}
+                  helperText={derivedParser && !method.trim() ? `留空时使用 ${derivedParser}` : undefined}
+                  slotProps={kind === "asset" ? { inputLabel: { shrink: true } } : undefined}
                   disabled={
                     kind === "handler" && !newEffect && !!current?.method
                   }
@@ -327,15 +324,27 @@ export function AuthoringDialog({
                   minRows={3}
                   label="Haskell 方法体"
                   value={expression}
+                  helperText={kind === "asset" && body === null
+                    ? !expression
+                      ? "字段里有本模块的类型，没有机械的读法，请手写或用 Codex 生成。"
+                      : input === "Root"
+                        ? "上游是 Root，parser 没有原始输入：草稿交出一个常量，请改成实际的值。"
+                        : "按字段生成的草稿：每个字段对应 rawinput 的一项，数值格式不对时 raise。"
+                    : undefined}
                   onChange={(e) => setBody(e.target.value)}
                 />
-                <CodexHandlerButton namespace={ns} effect={kind === "asset" || newEffect ? producer.trim() : current?.effect || ""}
+                {kind === "asset" && body !== null && (
+                  <div>
+                    <Button size="small" onClick={() => setBody(null)}>按当前字段重新生成草稿</Button>
+                  </div>
+                )}
+                <CodexHandlerButton namespace={ns} effect={kind === "asset" ? producerName : newEffect ? producer.trim() : current?.effect || ""}
                   role={kind === "asset" ? "parser" : newEffect ? "handler" : current?.role || "handler"}
                   method={handler.trim()} onUse={setBody}
-                  proposed={kind === "asset" ? {name: producer.trim(), input, demands: [],
-                    typing: {kind: "Context", parser: handler.trim(), asset: {contract: name.trim(), type: representation.trim()}, require: readable, stream}}
+                  proposed={kind === "asset" ? {name: producerName, input, demands: [],
+                    typing: {kind: "Context", parser: handler.trim(), asset: {contract, type: chosen.representation}, require: readable, stream}}
                     : newEffect ? {name: producer.trim(), input, demands: [], typing: {kind: "Excu", handler: handler.trim()}} : undefined}
-                  disabled={busy || !handler.trim() || (kind === "asset" || newEffect ? !producer.trim() : !current)} />
+                  disabled={busy || !handler.trim() || (kind === "asset" ? !producerName || typeInvalid : newEffect ? !producer.trim() : !current)} />
               </>
             )}
             {error && (
@@ -353,7 +362,8 @@ export function AuthoringDialog({
             type="submit"
             variant="contained"
             disabled={
-              !data || busy || (kind === "handler" && !newEffect && !current)
+              !data || busy || (kind === "handler" && !newEffect && !current) ||
+              (kind === "asset" && (typeInvalid || !contract || !expression.trim()))
             }
           >
             {busy ? "SDK 校验中…" : "校验并保存"}

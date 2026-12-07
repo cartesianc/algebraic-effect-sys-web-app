@@ -1,6 +1,7 @@
-import { type Workflow } from "./console-model";
+import { type AssetRelation, type Workflow } from "./console-model";
 
 export const cardWidth = 180;
+export const contextAssetOffset = cardWidth + 72;
 export const cardHeight = 72;
 export const expandedCardHeight = cardHeight + 25;
 export const scopeBraceDepth = 11;
@@ -22,6 +23,7 @@ export type GraphItem = {
   production?: boolean;
   inChain?: boolean;
   assetSelected?: boolean;
+  pairedWith?: string;
 };
 export type FacadePort = {
   id: string;
@@ -35,7 +37,7 @@ export type GraphLink = {
   muted?: boolean;
   lateral?: boolean;
   request?: string;
-  session?: boolean;
+  assetMode?: AssetRelation["mode"];
   from: string;
   to: string;
   brace?:
